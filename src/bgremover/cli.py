@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from bgremover import notify
+from bgremover import notify, shellmenu
 from bgremover.imageio import SUPPORTED_EXTS, load_image, output_path_for, save_rgba
 from bgremover.jobqueue import Job, WorkerReport, enqueue, run_worker
 from bgremover.modes import Mode
@@ -49,7 +49,21 @@ def _parse(argv):
 
 
 def _shell(install: bool) -> int:
-    return 2  # wired in Task 7
+    if not getattr(sys, "frozen", False):
+        log.error("--install/--uninstall only work from the packaged BgRemover.exe")
+        return 2
+    try:
+        if install:
+            shellmenu.install(Path(sys.executable).resolve())
+            notify.notify(notify.TITLE, "تم تثبيت قائمة إزالة الخلفية")
+        else:
+            shellmenu.uninstall()
+            notify.notify(notify.TITLE, "تمت إزالة قائمة إزالة الخلفية")
+    except OSError as exc:
+        log.exception("shell menu change failed")
+        notify.notify(notify.TITLE, f"تعذّر تعديل القائمة: {exc}")
+        return 1
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
