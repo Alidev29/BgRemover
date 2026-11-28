@@ -1,0 +1,109 @@
+"""Entry point: BgRemover.exe [--mode accurate|max|logo|fast] [--install|--uninstall] PATH..."""
+
+import argparse
+import logging
+import sys
+import time
+from pathlib import Path
+
+from bgremover import notify
+from bgremover.imageio import SUPPORTED_EXTS, load_image, output_path_for, save_rgba
+from bgremover.jobqueue import Job, WorkerReport, enqueue, run_worker
+from bgremover.modes import Mode
+from bgremover.paths import app_home, log_path
+from bgremover.pipeline import remove_background
+from bgremover.segment import default_factory
+
+log = logging.getLogger("bgremover")
+
+
+def _setup_logging() -> None:
+    path = str(log_path())
+    root = logging.getLogger()
+    for h in list(root.handlers):
+        if getattr(h, "_bgremover", False):
+            if h.baseFilename == path:
+                return
+            root.removeHandler(h)
+            h.close()
+    handler = logging.FileHandler(path, encoding="utf-8")
+    handler._bgremover = True
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def _parse(argv):
+    p = _Parser(prog="BgRemover", add_help=False)
+    p.add_argument("--mode", default=Mode.ACCURATE.value, choices=[m.value for m in Mode])
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--install", action="store_true")
+    g.add_argument("--uninstall", action="store_true")
+    p.add_argument("paths", nargs="*")
+    return p.parse_args(argv)
+
+
+def _shell(install: bool) -> int:
+    return 2  # wired in Task 7
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    _setup_logging()
+    try:
+        args = _parse(argv)
+    except ValueError as exc:
+        log.error("usage error: %s (argv=%r)", exc, argv)
+        return 2
+    if args.install or args.uninstall:
+        return _shell(args.install)
+    if not args.paths:
+        log.error("usage error: no files given")
+        return 2
+
+    rejected: list[tuple[str, str]] = []
+    jobs: list[Job] = []
+    for raw in args.paths:
+        path = Path(raw)
+        if not path.is_file():
+            rejected.append((raw, "الملف غير موجود"))
+        elif path.suffix.lower() not in SUPPORTED_EXTS:
+            rejected.append((raw, "نوع غير مدعوم"))
+        else:
+            jobs.append(Job(str(path.resolve()), args.mode))
+    for raw, reason in rejected:
+        log.warning("rejected %s: %s", raw, reason)
+
+    home = app_home()
+    if jobs:
+        enqueue(home, jobs)
+    factory = default_factory()  # models load lazily, only in the process that holds the lock
+
+    def handle(job: Job) -> None:
+        t0 = time.perf_counter()
+        try:
+            img = load_image(Path(job.path))
+            result = remove_background(img, Mode(job.mode), factory)
+            out = output_path_for(Path(job.path))
+            save_rgba(out, result.rgba, img.icc)
+        except Exception:
+            log.exception("failed %s (mode=%s)", job.path, job.mode)
+            raise
+        log.info(
+            "done %s -> %s (mode=%s, %.1fs%s)",
+            job.path, out.name, job.mode, time.perf_counter() - t0,
+            f", {result.note}" if result.note else "",
+        )
+
+    report = run_worker(home, handle, on_start=lambda: notify.notify(notify.TITLE, "جارٍ المعالجة…"))
+    if not report.ran:
+        report = WorkerReport(ran=bool(rejected))
+    report.failed = rejected + report.failed
+    if report.ran:
+        notify.notify(*notify.summary(report))
+    return 1 if report.failed else 0

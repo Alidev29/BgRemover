@@ -1,0 +1,66 @@
+import numpy as np
+import pytest
+from PIL import Image
+
+from bgremover import cli, notify
+from fakes import FakeFactory
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("BGREMOVER_HOME", str(tmp_path / "home"))
+    factory = FakeFactory()
+    monkeypatch.setattr(cli, "default_factory", lambda: factory)
+    toasts = []
+    monkeypatch.setattr(notify, "notify", lambda title, message: toasts.append((title, message)))
+    return tmp_path, factory, toasts
+
+
+def _img(path):
+    Image.fromarray(np.random.default_rng(0).integers(0, 256, (120, 160, 3), dtype=np.uint8)).save(path)
+    return path
+
+
+def test_fast_mode_writes_output(env):
+    tmp, factory, toasts = env
+    src = _img(tmp / "صورة.jpg")
+    assert cli.main(["--mode", "fast", str(src)]) == 0
+    out = tmp / "صورة_nobg.png"
+    assert Image.open(out).size == (160, 120) and Image.open(out).mode == "RGBA"
+    assert factory.requested == ["birefnet-lite"]
+    assert toasts == [("إزالة الخلفية", "جارٍ المعالجة…"), ("إزالة الخلفية", "تمت إزالة الخلفية من 1 صورة")]
+    assert src.exists()
+
+
+def test_default_mode_is_accurate(env):
+    tmp, factory, _ = env
+    assert cli.main([str(_img(tmp / "a.png"))]) == 0
+    assert factory.requested == ["birefnet-general"]
+
+
+def test_unsupported_file_reported_not_queued(env):
+    tmp, factory, toasts = env
+    gif = tmp / "a.gif"
+    gif.write_bytes(b"GIF89a")
+    assert cli.main([str(gif)]) == 1
+    assert factory.requested == []
+    assert len(toasts) == 1 and "a.gif" in toasts[0][1]
+    assert not list((tmp / "home" / "jobs").glob("*.json")) if (tmp / "home" / "jobs").exists() else True
+
+
+def test_corrupt_image_fails_and_logs(env):
+    tmp, _, toasts = env
+    bad = tmp / "bad.jpg"
+    bad.write_text("not an image")
+    assert cli.main([str(bad)]) == 1
+    assert "bad.jpg" in toasts[-1][1]
+    assert "bad.jpg" in (tmp / "home" / "log.txt").read_text(encoding="utf-8")
+
+
+def test_no_arguments_is_usage_error(env):
+    assert cli.main([]) == 2
+
+
+def test_unknown_mode_is_usage_error(env):
+    tmp, _, _ = env
+    assert cli.main(["--mode", "turbo", str(_img(tmp / "a.png"))]) == 2
