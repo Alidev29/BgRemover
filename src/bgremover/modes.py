@@ -36,15 +36,27 @@ SETTINGS = {
     Mode.ACCURATE: ModeSettings("birefnet-general", False, True, False, 1e-3),
     Mode.MAX: ModeSettings("birefnet-general", True, True, True, 1e-4),
     Mode.LOGO: ModeSettings(None, False, False, False, 0.0),
-    Mode.FAST: ModeSettings("birefnet-lite", False, False, False, 0.0),
+    Mode.FAST: ModeSettings("isnet-general", False, False, False, 0.0),
 }
 
-MODEL_FILES = {
-    "birefnet-general": "BiRefNet-general-epoch_244.onnx",
-    "birefnet-lite": "BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx",
+
+@dataclass(frozen=True)
+class ModelSpec:
+    file: str
+    std: tuple[float, float, float]  # input normalisation (mean is always ImageNet's)
+    sigmoid: bool  # True when the model outputs logits, False when it outputs probabilities
+
+
+MODELS = {
+    # BiRefNet (MIT), rewritten by scripts/fix_deformconv.py to use native DeformConv.
+    "birefnet-general": ModelSpec("BiRefNet-general-epoch_244-dc.onnx", (0.229, 0.224, 0.225), True),
+    # IS-Net / DIS general use (Apache-2.0): ~0.7 GB RAM, ~2 s — the fast level.
+    "isnet-general": ModelSpec("isnet-general-use.onnx", (1.0, 1.0, 1.0), False),
 }
+
+MODEL_FILES = {key: spec.file for key, spec in MODELS.items()}
 
 PROVIDER_PREFERENCE: dict[str, list[str]] = {
     "birefnet-general": ["DmlExecutionProvider", "CPUExecutionProvider"],
-    "birefnet-lite": ["DmlExecutionProvider", "CPUExecutionProvider"],
+    "isnet-general": ["DmlExecutionProvider", "CPUExecutionProvider"],
 }

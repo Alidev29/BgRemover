@@ -14,3 +14,8 @@ def test_settings_reference_known_models():
 def test_labels():
     assert LABELS[Mode.FAST] == "سريع"
     assert set(LABELS) == set(Mode)
+
+
+def test_fast_uses_isnet():
+    assert SETTINGS[Mode.FAST].model == "isnet-general"
+    assert MODEL_FILES["isnet-general"] == "isnet-general-use.onnx"

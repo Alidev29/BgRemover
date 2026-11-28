@@ -33,7 +33,7 @@ def test_max_uses_flip_tta():
 def test_fast_uses_lite_model():
     f = FakeFactory()
     remove_background(LoadedImage(_photo(), None, None), Mode.FAST, f)
-    assert f.requested == ["birefnet-lite"]
+    assert f.requested == ["isnet-general"]
 
 
 def test_logo_uniform_uses_no_model():

@@ -10,14 +10,13 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-from bgremover.modes import MODEL_FILES, PROVIDER_PREFERENCE
+from bgremover.modes import MODELS, PROVIDER_PREFERENCE
 from bgremover.paths import models_dir
 
 log = logging.getLogger(__name__)
 
 INPUT_SIZE = 1024
 _MEAN = np.array([0.485, 0.456, 0.406], np.float32)
-_STD = np.array([0.229, 0.224, 0.225], np.float32)
 _CPU = "CPUExecutionProvider"
 
 
@@ -29,8 +28,16 @@ SegmenterFactory = Callable[[str], Segmenter]
 
 
 class OnnxSegmenter:
-    def __init__(self, model_path: Path, providers: list[str]):
+    def __init__(
+        self,
+        model_path: Path,
+        providers: list[str],
+        std: tuple[float, float, float] = (0.229, 0.224, 0.225),
+        sigmoid: bool = True,
+    ):
         self.model_path = Path(model_path)
+        self._std = np.asarray(std, np.float32)
+        self._sigmoid = sigmoid
         self._session = None
         self.provider = _CPU
         self._open(list(providers))
@@ -57,14 +64,17 @@ class OnnxSegmenter:
         opts = ort.SessionOptions()
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         opts.intra_op_num_threads = (os.cpu_count() or 2) // 2 or 1
+        # Measured on BiRefNet-general: the CPU arena raises peak RAM from 3.8 GB to 4.5 GB
+        # for ~10% speed; on an 8 GB laptop the memory matters more.
+        opts.enable_cpu_mem_arena = False
+        opts.enable_mem_pattern = False
         if "DmlExecutionProvider" in providers:
-            opts.enable_mem_pattern = False
             opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         return opts
 
     def predict(self, rgb: np.ndarray) -> np.ndarray:
         x = cv2.resize(rgb, (INPUT_SIZE, INPUT_SIZE), interpolation=cv2.INTER_LINEAR)
-        x = (x.astype(np.float32) / 255.0 - _MEAN) / _STD
+        x = (x.astype(np.float32) / 255.0 - _MEAN) / self._std
         x = np.ascontiguousarray(x.transpose(2, 0, 1)[None], dtype=np.float32)
         try:
             out = self._run(x)
@@ -74,8 +84,10 @@ class OnnxSegmenter:
             log.warning("%s failed during inference (%s); retrying on CPU", self.provider, exc)
             self._open([_CPU])
             out = self._run(x)
-        logits = out[0][0, 0].astype(np.float32)
-        return (1.0 / (1.0 + np.exp(-logits))).astype(np.float32)
+        pred = out[0][0, 0].astype(np.float32)
+        if self._sigmoid:
+            pred = 1.0 / (1.0 + np.exp(-pred))
+        return np.clip(pred, 0.0, 1.0).astype(np.float32)
 
     def _run(self, x: np.ndarray):
         name = self._session.get_inputs()[0].name
@@ -83,14 +95,18 @@ class OnnxSegmenter:
 
 
 def default_factory() -> SegmenterFactory:
+    """Keeps at most one model loaded, so mixing levels in one batch never doubles RAM."""
     cache: dict[str, OnnxSegmenter] = {}
 
     def get(key: str) -> Segmenter:
         if key not in cache:
-            path = models_dir() / MODEL_FILES[key]
+            spec = MODELS[key]
+            path = models_dir() / spec.file
             if not path.exists():
                 raise FileNotFoundError(f"model file missing: {path}")
-            cache[key] = OnnxSegmenter(path, PROVIDER_PREFERENCE[key])
+            cache.clear()  # release the previous model before loading the next
+            cache[key] = OnnxSegmenter(path, PROVIDER_PREFERENCE[key], spec.std, spec.sigmoid)
+            log.info("loaded %s on %s", spec.file, cache[key].provider)
         return cache[key]
 
     return get

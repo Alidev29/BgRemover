@@ -60,10 +60,10 @@ def test_falls_back_when_first_run_fails(tiny_model, monkeypatch):
 
 def test_factory_caches_and_reports_missing(tmp_path, monkeypatch, tiny_model, copy_model):
     monkeypatch.setenv("BGREMOVER_MODELS", str(tmp_path))
-    copy_model(tiny_model, tmp_path / MODEL_FILES["birefnet-lite"])
+    copy_model(tiny_model, tmp_path / MODEL_FILES["isnet-general"])
     f = default_factory()
-    assert f("birefnet-lite") is f("birefnet-lite")
-    with pytest.raises(FileNotFoundError, match="BiRefNet-general-epoch_244.onnx"):
+    assert f("isnet-general") is f("isnet-general")
+    with pytest.raises(FileNotFoundError, match="BiRefNet-general-epoch_244-dc.onnx"):
         f("birefnet-general")
 
 
@@ -80,3 +80,36 @@ def test_unavailable_provider_is_never_requested(tiny_model, monkeypatch):
     s = OnnxSegmenter(tiny_model, ["DmlExecutionProvider", "CPUExecutionProvider"])
     assert requested == [["CPUExecutionProvider"]]
     assert s.provider == "CPUExecutionProvider"
+
+
+def test_probability_model_without_sigmoid(tiny_model):
+    # ISNet-style: std 1, output already a probability -> no sigmoid, just clipped.
+    s = OnnxSegmenter(tiny_model, ["CPUExecutionProvider"], std=(1.0, 1.0, 1.0), sigmoid=False)
+    white = s.predict(np.full((20, 20, 3), 255, np.uint8))
+    expected = np.mean([1 - 0.485, 1 - 0.456, 1 - 0.406])
+    assert abs(float(white.mean()) - expected) < 0.01
+    black = s.predict(np.zeros((20, 20, 3), np.uint8))
+    assert (black == 0).all()  # negative values clipped to 0
+
+
+def test_cpu_arena_disabled_to_save_memory(tiny_model, monkeypatch):
+    real = ort.InferenceSession
+    seen = []
+
+    def spy(path, sess_options=None, providers=None):
+        seen.append(sess_options)
+        return real(path, sess_options=sess_options, providers=providers)
+
+    monkeypatch.setattr(segment.ort, "InferenceSession", spy)
+    OnnxSegmenter(tiny_model, ["CPUExecutionProvider"])
+    assert seen[0].enable_cpu_mem_arena is False and seen[0].enable_mem_pattern is False
+
+
+def test_factory_keeps_only_one_model_loaded(tmp_path, monkeypatch, tiny_model, copy_model):
+    monkeypatch.setenv("BGREMOVER_MODELS", str(tmp_path))
+    for key in ("birefnet-general", "isnet-general"):
+        copy_model(tiny_model, tmp_path / MODEL_FILES[key])
+    f = default_factory()
+    first = f("birefnet-general")
+    f("isnet-general")
+    assert f("birefnet-general") is not first

@@ -26,8 +26,9 @@ def test_fast_mode_writes_output(env):
     src = _img(tmp / "صورة.jpg")
     assert cli.main(["--mode", "fast", str(src)]) == 0
     out = tmp / "صورة_nobg.png"
-    assert Image.open(out).size == (160, 120) and Image.open(out).mode == "RGBA"
-    assert factory.requested == ["birefnet-lite"]
+    with Image.open(out) as im:
+        assert im.size == (160, 120) and im.mode == "RGBA"
+    assert factory.requested == ["isnet-general"]
     assert toasts == [("إزالة الخلفية", "جارٍ المعالجة…"), ("إزالة الخلفية", "تمت إزالة الخلفية من 1 صورة")]
     assert src.exists()
 

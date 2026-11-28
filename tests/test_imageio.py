@@ -14,7 +14,8 @@ def test_arabic_path_roundtrip(tmp_path):
     out = output_path_for(src)
     assert out == d / "أحمد بالشماغ_nobg.png"
     save_rgba(out, np.dstack([img.rgb, np.full((30, 40), 255, np.uint8)]), None)
-    assert Image.open(out).mode == "RGBA"
+    with Image.open(out) as im:
+        assert im.mode == "RGBA"
 
 
 def test_exif_orientation_applied(tmp_path):
@@ -71,7 +72,8 @@ def test_icc_profile_kept(tmp_path):
     assert img.icc == icc
     out = output_path_for(src)
     save_rgba(out, np.dstack([img.rgb, np.full((4, 4), 255, np.uint8)]), img.icc)
-    assert Image.open(out).info["icc_profile"] == icc
+    with Image.open(out) as im:
+        assert im.info["icc_profile"] == icc
 
 
 def test_save_is_atomic_and_leaves_no_temp(tmp_path):

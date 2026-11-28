@@ -1,4 +1,7 @@
-"""Download the BiRefNet ONNX models (MIT licence) into models/ and verify them.
+"""Download the models into models/, verify them, and build the low-memory BiRefNet.
+
+- BiRefNet-general (MIT) is rewritten by fix_deformconv.py into *-dc.onnx, which the app uses.
+- IS-Net general-use (Apache-2.0) is used as-is for the fast level.
 
 Usage:
     python scripts/fetch_models.py               # download missing models, verify against SHA256SUMS
@@ -14,8 +17,9 @@ from pathlib import Path
 BASE = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/"
 FILES = [
     "BiRefNet-general-epoch_244.onnx",
-    "BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx",
+    "isnet-general-use.onnx",
 ]
+CONVERT = {"BiRefNet-general-epoch_244.onnx": "BiRefNet-general-epoch_244-dc.onnx"}
 MODELS = Path(__file__).resolve().parents[1] / "models"
 SUMS = MODELS / "SHA256SUMS"
 
@@ -69,6 +73,13 @@ def main() -> int:
             print("CHECKSUM MISMATCH: " + ", ".join(bad), file=sys.stderr)
             return 1
         print("checksums OK")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from fix_deformconv import convert
+
+    for src, dst in CONVERT.items():
+        if not (MODELS / dst).exists():
+            print(f"converting {src} -> {dst} ...", flush=True)
+            convert(MODELS / src, MODELS / dst)
     return 0
 
 
