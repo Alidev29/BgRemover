@@ -63,9 +63,12 @@ def convert(src: Path, dst: Path) -> int:
     if model.opset_import[0].version < 19:
         model = version_converter.convert_version(model, 19)
     graph = model.graph
+    for i, node in enumerate(graph.node):
+        if not node.name:
+            node.name = f"_unnamed_{i}"
     names = [n.name for n in graph.node]
-    if len(set(names)) != len(names) or "" in names:
-        raise RuntimeError("node names must be unique and non-empty")
+    if len(set(names)) != len(names):
+        raise RuntimeError("node names must be unique")
     inits = {i.name: i for i in graph.initializer}
     consumers: dict[str, list] = {}
     for node in graph.node:
@@ -132,7 +135,12 @@ def convert(src: Path, dst: Path) -> int:
     for i in unused:
         graph.initializer.remove(i)
 
-    onnx.save(model, str(dst))
+    part = Path(str(dst) + ".part")
+    try:
+        onnx.save(model, str(part))
+        part.replace(dst)
+    finally:
+        part.unlink(missing_ok=True)
     return replaced
 
 

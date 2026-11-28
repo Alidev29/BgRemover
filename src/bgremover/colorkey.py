@@ -17,15 +17,26 @@ class BorderStats:
     uniform: bool
 
 
-def border_stats(rgb: np.ndarray) -> BorderStats:
-    ring = np.concatenate(
+def border_ring(arr: np.ndarray) -> np.ndarray:
+    """Pixels of the outer 2-px ring, flattened to (N, C) or (N,)."""
+    tail = arr.shape[2:]
+    return np.concatenate(
         [
-            rgb[:2].reshape(-1, 3),
-            rgb[-2:].reshape(-1, 3),
-            rgb[2:-2, :2].reshape(-1, 3),
-            rgb[2:-2, -2:].reshape(-1, 3),
+            arr[:2].reshape(-1, *tail),
+            arr[-2:].reshape(-1, *tail),
+            arr[2:-2, :2].reshape(-1, *tail),
+            arr[2:-2, -2:].reshape(-1, *tail),
         ]
-    ).astype(np.float32)
+    )
+
+
+def border_stats(rgb: np.ndarray, valid: np.ndarray | None = None) -> BorderStats:
+    """Background colour from the border; `valid` (H,W bool) excludes e.g. transparent pixels."""
+    ring = border_ring(rgb).astype(np.float32)
+    if valid is not None:
+        ring = ring[border_ring(valid)]
+        if len(ring) == 0:
+            return BorderStats(color=np.zeros(3, np.float32), uniform=False)
     color = np.median(ring, axis=0).astype(np.float32)
     dist = np.linalg.norm(ring - color, axis=1)
     return BorderStats(color=color, uniform=bool(np.percentile(dist, 95) < UNIFORM_P95))

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from bgremover.colorkey import border_stats, color_key, protect_qr
+from bgremover.colorkey import border_ring, border_stats, color_key, protect_qr
 from bgremover.imageio import LoadedImage
 from bgremover.modes import SETTINGS, Mode
 from bgremover.refine import estimate_foreground, upsample_alpha
@@ -32,8 +32,12 @@ def remove_background(img: LoadedImage, mode: Mode, get_segmenter: SegmenterFact
     mode = Mode(mode)
     rgb = img.rgb
     note = None
-    if mode is Mode.LOGO:
-        stats = border_stats(rgb)
+    if mode is Mode.LOGO and img.alpha is not None and (border_ring(img.alpha) == 0).mean() >= 0.95:
+        # Background already transparent: keying the hidden RGB under it would erase the logo.
+        alpha, out_rgb = np.ones(rgb.shape[:2], np.float32), rgb
+        note = "logo: background already transparent, kept as is"
+    elif mode is Mode.LOGO:
+        stats = border_stats(rgb, None if img.alpha is None else img.alpha > 0)
         if stats.uniform:
             alpha, out_rgb = color_key(rgb, stats.color)
             alpha, protected = protect_qr(rgb, alpha)

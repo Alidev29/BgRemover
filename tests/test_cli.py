@@ -65,3 +65,12 @@ def test_no_arguments_is_usage_error(env):
 def test_unknown_mode_is_usage_error(env):
     tmp, _, _ = env
     assert cli.main(["--mode", "turbo", str(_img(tmp / "a.png"))]) == 2
+
+
+def test_cli_import_does_not_load_heavy_libraries():
+    import subprocess
+    import sys
+
+    code = "import sys, bgremover.cli; print('onnxruntime' in sys.modules, 'cv2' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert out.strip() == "False False"

@@ -35,6 +35,7 @@ jobs:
           $log = Join-Path $env:LOCALAPPDATA 'BgRemover\log.txt'
           if (Test-Path $log) { Get-Content $log -Encoding utf8 }
           if ($p.ExitCode -ne 0) { throw "exe exit code $($p.ExitCode)" }
+          if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'toast failed' -Quiet)) { throw "toast notifications broken in the frozen exe" }
           if (-not (Test-Path 'smoke/شعار_nobg.png')) { throw "no output written" }
           $p = Start-Process dist\BgRemover\BgRemover.exe -ArgumentList '--install' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "--install failed" }

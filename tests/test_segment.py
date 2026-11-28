@@ -113,3 +113,20 @@ def test_factory_keeps_only_one_model_loaded(tmp_path, monkeypatch, tiny_model, 
     first = f("birefnet-general")
     f("isnet-general")
     assert f("birefnet-general") is not first
+
+
+def test_downscale_is_antialiased(tiny_model):
+    # 1-px black/white stripes at 4096 px must average to grey, not alias into bands.
+    stripes = np.zeros((1024, 4096, 3), np.uint8)
+    stripes[:, ::2] = 255
+    out = OnnxSegmenter(tiny_model, ["CPUExecutionProvider"]).predict(stripes)
+    assert out.std() < 0.01
+
+
+def test_factory_can_release_model(tmp_path, monkeypatch, tiny_model, copy_model):
+    monkeypatch.setenv("BGREMOVER_MODELS", str(tmp_path))
+    copy_model(tiny_model, tmp_path / MODEL_FILES["isnet-general"])
+    f = default_factory()
+    first = f("isnet-general")
+    f.release()
+    assert f("isnet-general") is not first

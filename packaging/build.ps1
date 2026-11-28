@@ -8,7 +8,9 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 if (-not (Test-Path .venv-build)) { py -3.11 -m venv .venv-build }
 $py = ".\.venv-build\Scripts\python.exe"
 & $py -m pip install --upgrade pip
+if ($LASTEXITCODE) { throw "pip upgrade failed" }
 & $py -m pip install ".[build]"
+if ($LASTEXITCODE) { throw "pip install failed" }
 
 if (-not $SkipModels) { & $py scripts\fetch_models.py; if ($LASTEXITCODE) { throw "fetch_models failed" } }
 
@@ -22,5 +24,7 @@ if (-not $SkipModels) {
 }
 Copy-Item packaging\README-ar.txt dist\BgRemover\
 if (Test-Path dist\BgRemover.zip) { Remove-Item dist\BgRemover.zip }
-Compress-Archive -Path dist\BgRemover -DestinationPath dist\BgRemover.zip
+# Zip the folder's contents (no extra top-level folder), so extracting into
+# %LOCALAPPDATA%\Programs\BgRemover puts BgRemover.exe directly there, as README-ar.txt says.
+Compress-Archive -Path dist\BgRemover\* -DestinationPath dist\BgRemover.zip
 Write-Host "Built dist\BgRemover\BgRemover.exe and dist\BgRemover.zip"

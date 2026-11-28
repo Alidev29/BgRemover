@@ -50,7 +50,7 @@ Visual check of these outputs:
 ```bash
 python scripts/fetch_models.py
 python scripts/benchmark.py --images <folder with your photos> --out <output folder>
-python scripts/benchmark.py --images <same folder> --out <output folder 2> --cpu-only
+python scripts/benchmark.py --images <same folder> --out <output folder 2> --dml
 ```
 
 Use real photos: shemagh/jacket portraits, one ~12 MP and one ~24 MP, a logo, and a QR.
@@ -63,7 +63,7 @@ Gates:
 | max | 24 MP | 90 s | 5 GB |
 | fast | any | 5 s | — |
 
-- Keep DirectML for a model only if it is faster than `--cpu-only` and its masks match CPU. Otherwise set that model's `PROVIDER_PREFERENCE` to `["CPUExecutionProvider"]` in `src/bgremover/modes.py`.
+- The app uses CPU by default. Switch a model to DirectML only if the `--dml` run is faster, its peak RAM is no higher (the Radeon iGPU's memory is system RAM), and its masks match the CPU run. To switch, put `"DmlExecutionProvider"` first in that model's `PROVIDER_PREFERENCE` in `src/bgremover/modes.py`.
 - If max fails on RAM for 24 MP, lower `estimate_foreground(tile=...)` to 1024.
 
 Visual review by the owner:

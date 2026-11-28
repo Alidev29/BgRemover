@@ -78,3 +78,24 @@ def test_logo_qr_area_keeps_original_rgb():
     centre = (slice(h // 3, 2 * h // 3), slice(w // 3, 2 * w // 3))
     assert (res.rgba[centre][..., 3] == 255).all()
     assert (res.rgba[centre][..., :3] == img[centre]).all()
+
+
+def test_logo_on_already_transparent_png_keeps_logo():
+    # Transparent background whose hidden RGB is black, with black text on top (review finding 1).
+    rgb = np.zeros((200, 300, 3), np.uint8)
+    alpha = np.zeros((200, 300), np.uint8)
+    alpha[60:140, 50:250] = 255  # black text block, opaque
+    rgb[90:110, 100:200] = (220, 30, 30)
+    alpha[90:110, 100:200] = 255
+    res = remove_background(LoadedImage(rgb, alpha, None), Mode.LOGO, FakeFactory())
+    assert (res.rgba[..., 3] == alpha).all()
+
+
+def test_logo_transparent_png_with_uniform_visible_border_still_keys():
+    rgb = np.full((200, 300, 3), 255, np.uint8)
+    alpha = np.full((200, 300), 255, np.uint8)
+    alpha[:, :5] = 0  # a few transparent columns, rest is a white sheet
+    rgb[:, :5] = 0
+    rgb[80:120, 100:200] = 0  # black mark on white
+    res = remove_background(LoadedImage(rgb, alpha, None), Mode.LOGO, FakeFactory())
+    assert res.rgba[100, 150, 3] == 255 and res.rgba[20, 150, 3] == 0

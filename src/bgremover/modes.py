@@ -56,7 +56,9 @@ MODELS = {
 
 MODEL_FILES = {key: spec.file for key, spec in MODELS.items()}
 
+# CPU until scripts/benchmark.py --dml shows DirectML is faster *and* not heavier on the
+# laptop's Radeon iGPU (its memory is system RAM). Then put "DmlExecutionProvider" first.
 PROVIDER_PREFERENCE: dict[str, list[str]] = {
-    "birefnet-general": ["DmlExecutionProvider", "CPUExecutionProvider"],
-    "isnet-general": ["DmlExecutionProvider", "CPUExecutionProvider"],
+    "birefnet-general": ["CPUExecutionProvider"],
+    "isnet-general": ["CPUExecutionProvider"],
 }

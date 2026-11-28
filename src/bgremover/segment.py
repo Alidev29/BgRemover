@@ -73,7 +73,11 @@ class OnnxSegmenter:
         return opts
 
     def predict(self, rgb: np.ndarray) -> np.ndarray:
-        x = cv2.resize(rgb, (INPUT_SIZE, INPUT_SIZE), interpolation=cv2.INTER_LINEAR)
+        h, w = rgb.shape[:2]
+        # INTER_AREA averages when shrinking big photos (no aliasing on fine patterns like a
+        # shemagh's checks); INTER_LINEAR for small images being enlarged.
+        interp = cv2.INTER_AREA if h * w > INPUT_SIZE * INPUT_SIZE else cv2.INTER_LINEAR
+        x = cv2.resize(rgb, (INPUT_SIZE, INPUT_SIZE), interpolation=interp)
         x = (x.astype(np.float32) / 255.0 - _MEAN) / self._std
         x = np.ascontiguousarray(x.transpose(2, 0, 1)[None], dtype=np.float32)
         try:
@@ -109,4 +113,5 @@ def default_factory() -> SegmenterFactory:
             log.info("loaded %s on %s", spec.file, cache[key].provider)
         return cache[key]
 
+    get.release = cache.clear  # free the loaded model (called before the worker lock is released)
     return get

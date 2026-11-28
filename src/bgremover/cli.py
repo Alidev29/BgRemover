@@ -11,8 +11,9 @@ from bgremover.imageio import SUPPORTED_EXTS, load_image, output_path_for, save_
 from bgremover.jobqueue import Job, WorkerReport, enqueue, run_worker
 from bgremover.modes import Mode
 from bgremover.paths import app_home, log_path
-from bgremover.pipeline import remove_background
-from bgremover.segment import default_factory
+
+# pipeline/segment (onnxruntime, OpenCV) are imported lazily: Explorer starts one process per
+# selected file, and the ones that only wait for the worker must stay small.
 
 log = logging.getLogger("bgremover")
 
@@ -46,6 +47,12 @@ def _parse(argv):
     g.add_argument("--uninstall", action="store_true")
     p.add_argument("paths", nargs="*")
     return p.parse_args(argv)
+
+
+def default_factory():
+    from bgremover.segment import default_factory as make
+
+    return make()
 
 
 def _shell(install: bool) -> int:
@@ -94,15 +101,18 @@ def main(argv: list[str] | None = None) -> int:
         log.warning("rejected %s: %s", raw, reason)
 
     home = app_home()
-    if jobs:
-        enqueue(home, jobs)
-    factory = default_factory()  # models load lazily, only in the process that holds the lock
+    owned = enqueue(home, jobs) if jobs else []
+    factories = []  # created on first job, only in the process that holds the lock
 
     def handle(job: Job) -> None:
+        from bgremover.pipeline import remove_background
+
+        if not factories:
+            factories.append(default_factory())
         t0 = time.perf_counter()
         try:
             img = load_image(Path(job.path))
-            result = remove_background(img, Mode(job.mode), factory)
+            result = remove_background(img, Mode(job.mode), factories[0])
             out = output_path_for(Path(job.path))
             save_rgba(out, result.rgba, img.icc)
         except Exception:
@@ -114,7 +124,18 @@ def main(argv: list[str] | None = None) -> int:
             f", {result.note}" if result.note else "",
         )
 
-    report = run_worker(home, handle, on_start=lambda: notify.notify(notify.TITLE, "جارٍ المعالجة…"))
+    def release_model() -> None:
+        for f in factories:
+            getattr(f, "release", lambda: None)()
+        factories.clear()
+
+    report = run_worker(
+        home,
+        handle,
+        on_start=lambda: notify.notify(notify.TITLE, "جارٍ المعالجة…"),
+        on_finish=release_model,
+        owned=owned,
+    )
     if not report.ran:
         report = WorkerReport(ran=bool(rejected))
     report.failed = rejected + report.failed

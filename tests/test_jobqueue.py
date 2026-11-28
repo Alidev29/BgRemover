@@ -93,3 +93,87 @@ def test_summary_text():
 def test_summary_truncates_names():
     failed = [(f"d/{n}.jpg", "e") for n in "abcd"]
     assert summary(WorkerReport(True, [], failed))[1] == "تعذّرت معالجة 4: a.jpg، b.jpg، c.jpg…"
+
+
+def test_enqueue_returns_job_file_names(tmp_path):
+    names = enqueue(tmp_path, [Job("a.jpg", "fast"), Job("b.jpg", "fast")])
+    assert sorted(p.name for p in (tmp_path / "jobs").iterdir()) == sorted(names)
+
+
+def _hold_lock(home):
+    from filelock import FileLock
+
+    lock = FileLock(str(Path(home) / "worker.lock"))
+    lock.acquire()
+    return lock
+
+
+def test_waiting_process_exits_once_its_jobs_are_claimed(tmp_path):
+    import threading
+
+    jobs_dir = tmp_path / "jobs"
+    names = enqueue(tmp_path, [Job("a.jpg", "fast")])
+    holder = threading.Thread(target=lambda: None)
+    lock_box = {}
+
+    def hold():
+        lock_box["lock"] = _hold_lock(tmp_path)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    holder.join()
+    handled, result = [], {}
+    t = threading.Thread(
+        target=lambda: result.setdefault("r", run_worker(tmp_path, handled.append, owned=names, poll=0.1))
+    )
+    t.start()
+    time.sleep(0.5)
+    assert t.is_alive()  # its job is still queued, so it keeps waiting
+    (tmp_path / "processing").mkdir(exist_ok=True)
+    os.replace(jobs_dir / names[0], tmp_path / "processing" / names[0])  # the worker claims it
+    t.join(3)
+    assert not t.is_alive() and not result["r"].ran and handled == []
+    lock_box["lock"].release()
+
+
+def test_on_finish_runs_while_lock_held(tmp_path):
+    import threading
+
+    from filelock import FileLock, Timeout
+
+    enqueue(tmp_path, [Job("a.jpg", "fast")])
+    seen = {}
+
+    def on_finish():
+        def probe():
+            try:
+                FileLock(str(tmp_path / "worker.lock")).acquire(timeout=0.1)
+                seen["locked"] = False
+            except Timeout:
+                seen["locked"] = True
+
+        th = threading.Thread(target=probe)
+        th.start()
+        th.join()
+
+    run_worker(tmp_path, lambda job: None, on_finish=on_finish)
+    assert seen == {"locked": True}
+
+
+def test_rename_retries_on_transient_permission_error(tmp_path, monkeypatch):
+    from bgremover import jobqueue
+
+    real = os.replace
+    fails = {"n": 2}
+
+    def flaky(src, dst):
+        if fails["n"]:
+            fails["n"] -= 1
+            raise PermissionError("file in use by antivirus")
+        return real(src, dst)
+
+    enqueue(tmp_path, [Job("a.jpg", "fast")])
+    monkeypatch.setattr(jobqueue.os, "replace", flaky)
+    monkeypatch.setattr(jobqueue, "RETRY_DELAY", 0.01)
+    report = run_worker(tmp_path, lambda job: None)
+    assert report.done == ["a.jpg"]
