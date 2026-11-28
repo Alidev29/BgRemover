@@ -1,0 +1,83 @@
+"""Non-AI background removal for logos, QR codes and stickers on a uniform background."""
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+T_LO = 12.0  # RGB distance at or below which a pixel is background
+T_HI = 40.0  # RGB distance above which a pixel is solid foreground
+UNIFORM_P95 = 20.0
+QR_MARGIN = 0.15  # quiet zone kept around a detected QR, as a fraction of its side
+
+
+@dataclass
+class BorderStats:
+    color: np.ndarray  # (3,) float32 RGB 0-255
+    uniform: bool
+
+
+def border_stats(rgb: np.ndarray) -> BorderStats:
+    ring = np.concatenate(
+        [
+            rgb[:2].reshape(-1, 3),
+            rgb[-2:].reshape(-1, 3),
+            rgb[2:-2, :2].reshape(-1, 3),
+            rgb[2:-2, -2:].reshape(-1, 3),
+        ]
+    ).astype(np.float32)
+    color = np.median(ring, axis=0).astype(np.float32)
+    dist = np.linalg.norm(ring - color, axis=1)
+    return BorderStats(color=color, uniform=bool(np.percentile(dist, 95) < UNIFORM_P95))
+
+
+def color_key(rgb: np.ndarray, bg: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return (alpha float32 (H,W), unmixed rgb uint8). Keys globally, so holes become transparent."""
+    c = rgb.astype(np.float32)
+    bg = np.asarray(bg, np.float32)
+    diff = c - bg
+    d = np.linalg.norm(diff, axis=2)
+
+    solid = d > T_HI
+    alpha = np.where(solid, 1.0, np.clip((d - T_LO) / (T_HI - T_LO), 0.0, 1.0)).astype(np.float32)
+
+    # Anti-aliased boundary pixels (even ones far from the background colour, like 50% grey on
+    # white) are unmixed against the colour of the shape's interior: solid pixels whose 3x3
+    # neighbourhood is all solid. Thin strokes with no interior stay as keyed above.
+    core = cv2.erode(solid.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    k = core.astype(np.float32)
+    core_count = cv2.blur(k, (5, 5))
+    edge = (~core) & (core_count > 0) & (d > T_LO)
+    if edge.any():
+        core_color = cv2.blur(c * k[..., None], (5, 5)) / np.maximum(core_count, 1e-6)[..., None]
+        fg_dir = core_color - bg
+        denom = np.maximum((fg_dir * fg_dir).sum(axis=2), 1e-6)
+        a_edge = np.clip((diff * fg_dir).sum(axis=2) / denom, 0.0, 1.0)
+        alpha = np.where(edge, a_edge, alpha).astype(np.float32)
+
+    a3 = alpha[..., None]
+    unmixed = np.where(a3 > 0, (c - (1 - a3) * bg) / np.maximum(a3, 1e-6), c)
+    unmixed = np.where(core[..., None] | (a3 >= 1), c, unmixed)
+    return alpha, np.clip(np.round(unmixed), 0, 255).astype(np.uint8)
+
+
+def protect_qr(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Keep detected QR codes (plus a quiet zone) fully opaque so they still scan.
+
+    Returns (alpha, protected_mask bool (H,W)).
+    """
+    h, w = alpha.shape
+    protected = np.zeros((h, w), np.uint8)
+    found, points = cv2.QRCodeDetector().detectMulti(rgb)
+    if found and points is not None:
+        for quad in points:
+            quad = np.asarray(quad, np.float32).reshape(4, 2)
+            centre = quad.mean(axis=0)
+            grown = centre + (quad - centre) * (1 + 2 * QR_MARGIN)
+            grown[:, 0] = np.clip(grown[:, 0], 0, w - 1)
+            grown[:, 1] = np.clip(grown[:, 1], 0, h - 1)
+            cv2.fillPoly(protected, [np.round(grown).astype(np.int32)], 1)
+    mask = protected.astype(bool)
+    out = alpha.copy()
+    out[mask] = 1.0
+    return out, mask
