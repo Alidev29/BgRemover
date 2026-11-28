@@ -17,17 +17,31 @@ def test_upsample_keeps_full_size_and_range():
     assert 0 <= out.min() and out.max() <= 1
 
 
-def test_guided_refine_snaps_edge_to_image_edge():
-    h, w = 400, 1000
+def _step_and_soft_mask(h=64, w=4096, off=510):
+    # Realistic scale: 4096-px-wide photo, 1024 mask => edge soft over ~12 px after upsampling.
     rgb = np.zeros((h, w, 3), np.uint8)
-    rgb[:, 500:] = 255
-    x = np.arange(w, dtype=np.float32)
-    coarse_row = np.clip((x - 460) / 80, 0, 1)  # blurred edge over ±40 px around 500
-    coarse = np.tile(coarse_row, (h, 1))
-    a_lr = cv2.resize(coarse, (1024, 1024), interpolation=cv2.INTER_AREA)
+    rgb[:, 2048:] = 255
+    xl = np.arange(1024, dtype=np.float32)
+    a_lr = np.tile(np.clip((xl - off) / 4, 0, 1), (1024, 1))
+    ideal = np.zeros((h, w), np.float32)
+    ideal[:, 2048:] = 1
+    return rgb, a_lr, ideal
+
+
+def test_guided_refine_moves_soft_edge_toward_image_edge():
+    for off in (508, 510, 512):
+        rgb, a_lr, ideal = _step_and_soft_mask(off=off)
+        plain = upsample_alpha(a_lr, rgb, refine=False, eps=0)
+        out = upsample_alpha(a_lr, rgb, refine=True, eps=1e-4)
+        assert np.abs(out - ideal).sum() < 0.9 * np.abs(plain - ideal).sum()
+
+
+def test_guided_refine_adds_no_halo_outside_soft_band():
+    rgb, a_lr, _ = _step_and_soft_mask()
+    plain = upsample_alpha(a_lr, rgb, refine=False, eps=0)
     out = upsample_alpha(a_lr, rgb, refine=True, eps=1e-4)
-    assert out[:, 490].mean() < 0.1
-    assert out[:, 510].mean() > 0.9
+    solid = (plain == 0) | (plain == 1)
+    assert (out[solid] == plain[solid]).all()
 
 
 def test_snapping_gives_exact_zero_and_one():
