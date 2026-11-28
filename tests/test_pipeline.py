@@ -1,0 +1,80 @@
+import numpy as np
+import pytest
+
+from bgremover.imageio import LoadedImage
+from bgremover.modes import Mode
+from bgremover.pipeline import remove_background
+from fakes import FakeFactory
+
+
+def _photo(h=1500, w=900, seed=0):
+    rng = np.random.default_rng(seed)
+    return rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
+
+
+def test_accurate_full_size_and_model():
+    f = FakeFactory()
+    res = remove_background(LoadedImage(_photo(), None, None), Mode.ACCURATE, f)
+    assert res.rgba.shape == (1500, 900, 4) and res.rgba.dtype == np.uint8
+    assert f.requested == ["birefnet-general"]
+    assert len(f.segmenters["birefnet-general"].calls) == 1
+    assert res.rgba[750, 450, 3] == 255 and res.rgba[5, 5, 3] == 0
+
+
+def test_max_uses_flip_tta():
+    f = FakeFactory()
+    img = _photo()
+    remove_background(LoadedImage(img, None, None), Mode.MAX, f)
+    calls = f.segmenters["birefnet-general"].calls
+    assert len(calls) == 2
+    assert (calls[1] == np.fliplr(img)).all()
+
+
+def test_fast_uses_lite_model():
+    f = FakeFactory()
+    remove_background(LoadedImage(_photo(), None, None), Mode.FAST, f)
+    assert f.requested == ["birefnet-lite"]
+
+
+def test_logo_uniform_uses_no_model():
+    f = FakeFactory()
+    img = np.full((200, 300, 3), 255, np.uint8)
+    img[50:150, 100:200] = 0
+    res = remove_background(LoadedImage(img, None, None), Mode.LOGO, f)
+    assert f.requested == []
+    assert res.rgba[100, 150, 3] == 255 and res.rgba[5, 5, 3] == 0
+    assert res.note is None
+
+
+def test_logo_nonuniform_falls_back():
+    f = FakeFactory()
+    res = remove_background(LoadedImage(_photo(300, 300), None, None), Mode.LOGO, f)
+    assert f.requested == ["birefnet-general"]
+    assert res.note.startswith("logo:")
+
+
+@pytest.mark.parametrize("mode", list(Mode))
+def test_existing_alpha_multiplied(mode):
+    img = np.full((200, 300, 3), 255, np.uint8)
+    img[50:150, 100:200] = 0
+    res = remove_background(LoadedImage(img, np.zeros((200, 300), np.uint8), None), mode, FakeFactory())
+    assert (res.rgba[..., 3] == 0).all()
+
+
+def test_opaque_region_rgb_unchanged_in_max():
+    img = _photo()
+    res = remove_background(LoadedImage(img, None, None), Mode.MAX, FakeFactory())
+    opaque = res.rgba[..., 3] == 255
+    assert opaque.any()
+    assert (res.rgba[..., :3][opaque] == img[opaque]).all()
+
+
+def test_logo_qr_area_keeps_original_rgb():
+    import qrcode
+
+    img = np.array(qrcode.make("https://example.com/qr").convert("RGB"))
+    res = remove_background(LoadedImage(img, None, None), Mode.LOGO, FakeFactory())
+    h, w = img.shape[:2]
+    centre = (slice(h // 3, 2 * h // 3), slice(w // 3, 2 * w // 3))
+    assert (res.rgba[centre][..., 3] == 255).all()
+    assert (res.rgba[centre][..., :3] == img[centre]).all()
