@@ -1,0 +1,53 @@
+name: windows
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: python -m pip install -e ".[test,build]"
+
+      - name: Tests (incl. real registry round-trip)
+        env:
+          BGREMOVER_REGISTRY_TEST: "1"
+        run: python -m pytest -q
+
+      - name: Build exe (no models)
+        run: python -m PyInstaller --noconfirm packaging/BgRemover.spec --distpath dist --workpath build
+
+      - name: Smoke-test the exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          python -c "import numpy as np, cv2; from PIL import Image; a=np.full((300,400,3),255,np.uint8); cv2.putText(a,'LOGO',(40,200),cv2.FONT_HERSHEY_SIMPLEX,4,(20,40,160),12,cv2.LINE_AA); Image.fromarray(a).save('smoke/شعار.png')"
+          $img = (Resolve-Path 'smoke/شعار.png').Path
+          $p = Start-Process dist\BgRemover\BgRemover.exe -ArgumentList '--mode','logo',"`"$img`"" -Wait -PassThru
+          $log = Join-Path $env:LOCALAPPDATA 'BgRemover\log.txt'
+          if (Test-Path $log) { Get-Content $log -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "exe exit code $($p.ExitCode)" }
+          if (-not (Test-Path 'smoke/شعار_nobg.png')) { throw "no output written" }
+          $p = Start-Process dist\BgRemover\BgRemover.exe -ArgumentList '--install' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--install failed" }
+          reg query "HKCU\Software\Classes\SystemFileAssociations\.jpg\shell\BgRemover\shell\1accurate\command"
+          if ($LASTEXITCODE -ne 0) { throw "menu not registered" }
+          $p = Start-Process dist\BgRemover\BgRemover.exe -ArgumentList '--uninstall' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--uninstall failed" }
+          reg query "HKCU\Software\Classes\SystemFileAssociations\.jpg\shell\BgRemover" 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "menu not removed" }
+          $global:LASTEXITCODE = 0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BgRemover-exe-without-models
+          path: dist/BgRemover
+          retention-days: 7

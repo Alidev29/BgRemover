@@ -71,3 +71,22 @@ def test_cli_install_calls_shellmenu_when_frozen(tmp_path, monkeypatch):
     assert cli.main(["--uninstall"]) == 0
     assert calls == [("install", Path(sys.executable).resolve()), ("uninstall",)]
     assert toasts == ["تم تثبيت قائمة إزالة الخلفية", "تمت إزالة قائمة إزالة الخلفية"]
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or not __import__("os").environ.get("BGREMOVER_REGISTRY_TEST"),
+    reason="writes HKCU; runs on Windows CI only (BGREMOVER_REGISTRY_TEST=1)",
+)
+def test_install_uninstall_roundtrip_in_registry():
+    import winreg
+
+    install(EXE)
+    key = BASE.format(ext=".png") + r"\shell\1accurate\command"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+        assert winreg.QueryValueEx(k, None)[0] == rf'"{EXE}" --mode accurate "%1"'
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, BASE.format(ext=".png")) as k:
+        assert winreg.QueryValueEx(k, "MUIVerb")[0] == MENU_TITLE
+    uninstall()
+    with pytest.raises(FileNotFoundError):
+        winreg.OpenKey(winreg.HKEY_CURRENT_USER, BASE.format(ext=".png"))
+    uninstall()  # second uninstall is a no-op
