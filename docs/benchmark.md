@@ -72,3 +72,18 @@ Visual review by the owner:
 - the QR scans from a phone when placed on a dark background.
 
 Record the results here.
+
+## Acceptance on the laptop — TO DO
+
+Build: `powershell -ExecutionPolicy Bypass -File packaging\build.ps1` → `dist\BgRemover.zip`.
+
+- [ ] `BgRemover.exe --install` → right-click a .jpg (Shift+F10 on Windows 11) shows "إزالة الخلفية" with the 4 levels in order
+- [ ] each level writes `<name>_nobg.png` at the original size, with start + finish toasts, no window
+- [ ] works in a folder with an Arabic name
+- [ ] select 10 photos → أشخاص / منتجات: all 10 outputs; Task Manager shows one BgRemover using significant RAM
+- [ ] running again gives `_nobg (2).png`; the original is unchanged
+- [ ] a .txt renamed to .jpg → failure toast, reason in the log
+- [ ] `--uninstall` removes the menu
+
+Already verified on GitHub's Windows runner (CI): registry install/uninstall, exe build,
+logo level on an Arabic file name.
