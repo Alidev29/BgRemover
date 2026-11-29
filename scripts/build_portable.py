@@ -29,7 +29,7 @@ WINDOWS_REQUIREMENTS = [
     "pillow>=10.4",
     "opencv-python-headless>=4.10",
     "filelock>=3.15",
-    "onnxruntime-directml>=1.20",
+    "onnxruntime>=1.32",  # not -directml: it lacks the DeformConv kernel
     "windows-toasts>=1.3",
 ]
 MODEL_FILES = ["BiRefNet-general-epoch_244-dc.onnx", "isnet-general-use.onnx"]

@@ -45,6 +45,12 @@ Visual check of these outputs:
 - the hole of the "O" is transparent in the logo;
 - the QR keeps its quiet zone.
 
+## DirectML
+
+Not used: `onnxruntime-directml` (latest 1.24.4) has no `DeformConv` kernel, so the
+low-memory BiRefNet fails to load with it (found by the Windows CI portable test). The app
+ships plain `onnxruntime` (CPU) on Windows.
+
 ## On the owner's laptop (Ryzen 7 5700U, 8 GB) — TO DO
 
 ```bash

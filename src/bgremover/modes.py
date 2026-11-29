@@ -56,8 +56,9 @@ MODELS = {
 
 MODEL_FILES = {key: spec.file for key, spec in MODELS.items()}
 
-# CPU until scripts/benchmark.py --dml shows DirectML is faster *and* not heavier on the
-# laptop's Radeon iGPU (its memory is system RAM). Then put "DmlExecutionProvider" first.
+# CPU only: the app ships plain onnxruntime because onnxruntime-directml has no DeformConv
+# kernel (needed by the low-memory BiRefNet). If a future DirectML build adds it, install that
+# package, run scripts/benchmark.py --dml on the laptop, and put "DmlExecutionProvider" first.
 PROVIDER_PREFERENCE: dict[str, list[str]] = {
     "birefnet-general": ["CPUExecutionProvider"],
     "isnet-general": ["CPUExecutionProvider"],

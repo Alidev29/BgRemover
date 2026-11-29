@@ -12,8 +12,9 @@ dependencies = [
   "pillow>=10.4",
   "opencv-python-headless>=4.10",
   "filelock>=3.15",
-  "onnxruntime>=1.20; sys_platform != 'win32'",
-  "onnxruntime-directml>=1.20; sys_platform == 'win32'",
+  # Plain (CPU) onnxruntime on every platform: onnxruntime-directml (latest 1.24.4) has no
+  # DeformConv kernel, which the low-memory BiRefNet model needs. 1.32 verified on Windows CI.
+  "onnxruntime>=1.32",
   "windows-toasts>=1.3; sys_platform == 'win32'",
 ]
 

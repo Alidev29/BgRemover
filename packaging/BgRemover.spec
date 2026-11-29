@@ -18,7 +18,7 @@ for pkg in ("windows_toasts", "winrt"):
 a = Analysis(
     [os.path.join(ROOT, "src", "bgremover", "__main__.py")],
     pathex=[os.path.join(ROOT, "src")],
-    binaries=collect_dynamic_libs("onnxruntime"),  # includes DirectML.dll on Windows
+    binaries=collect_dynamic_libs("onnxruntime"),
     datas=datas,
     hiddenimports=hiddenimports,
     excludes=["tkinter", "matplotlib", "onnx", "pytest", "qrcode", "psutil"],
