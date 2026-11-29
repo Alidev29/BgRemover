@@ -84,6 +84,8 @@ jobs:
 
       - name: Process images with the portable package
         shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8  # the CI console can't print Arabic file names otherwise
         run: |
           New-Item -ItemType Directory -Force smoke | Out-Null
           python -c "import numpy as np, cv2; from PIL import Image; h,w=3000,4000; img=np.zeros((h,w,3),np.uint8); img[:]=np.linspace(60,200,w,dtype=np.uint8)[None,:,None]; cv2.ellipse(img,(w//2,h//2+300),(900,1200),0,0,360,(40,60,150),-1); cv2.circle(img,(w//2,h//2-900),420,(225,225,230),-1); Image.fromarray(img).save('smoke/صورة.jpg', quality=92); a=np.full((300,400,3),255,np.uint8); cv2.putText(a,'LOGO',(40,200),cv2.FONT_HERSHEY_SIMPLEX,4,(20,40,160),12,cv2.LINE_AA); Image.fromarray(a).save('smoke/شعار.png')"

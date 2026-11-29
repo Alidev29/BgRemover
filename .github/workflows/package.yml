@@ -27,6 +27,8 @@ jobs:
 
       - name: Test the packaged exe with the real models
         shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
         run: |
           New-Item -ItemType Directory -Force smoke | Out-Null
           $py = Resolve-Path .venv-build\Scripts\python.exe
