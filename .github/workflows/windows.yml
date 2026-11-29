@@ -47,6 +47,19 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw "menu not removed" }
           $global:LASTEXITCODE = 0
 
+      - name: Smoke-test double-click install
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\BgRemover\BgRemover.exe -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content (Join-Path $env:LOCALAPPDATA 'BgRemover\log.txt') -Encoding utf8; throw "double-click install failed" }
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\BgRemover\BgRemover.exe'
+          if (-not (Test-Path $installed)) { throw "not copied to $installed" }
+          $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\SystemFileAssociations\.jpg\shell\BgRemover\shell\1accurate\command').'(default)'
+          Write-Host "menu command: $cmd"
+          if ($cmd -notlike "*Programs\BgRemover\BgRemover.exe*") { throw "menu points to the wrong exe" }
+          $p = Start-Process $installed -ArgumentList '--uninstall' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--uninstall failed" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: BgRemover-exe-without-models

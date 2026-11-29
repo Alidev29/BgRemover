@@ -29,5 +29,14 @@ def models_dir() -> Path:
     return Path(__file__).resolve().parents[2] / "models"
 
 
+def install_dir() -> Path:
+    """Where a double-clicked BgRemover.exe installs itself."""
+    env = os.environ.get("BGREMOVER_INSTALL_DIR")
+    if env:
+        return Path(env)
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "Programs" / "BgRemover"
+
+
 def log_path() -> Path:
     return app_home() / "log.txt"
