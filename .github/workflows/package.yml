@@ -1,10 +1,11 @@
 name: package
 
-# Push a tag like v0.1.0-test1 to build the full Windows package (exe + models),
-# test it with the real models, and publish it as a pre-release download.
+# Publish a release on GitHub (Releases -> Draft a new release, target branch feat/bgremover).
+# This builds the full Windows package (exe + models), tests it with the real models,
+# and attaches BgRemover.zip to that release.
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: write
@@ -41,18 +42,8 @@ jobs:
           python -c "from PIL import Image; import glob; [print(f, Image.open(f).size, Image.open(f).getchannel('A').getextrema()) for f in glob.glob('smoke/*_nobg*.png')]"
           Get-Item dist\BgRemover.zip | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB)}}
 
-      - name: Publish pre-release
+      - name: Attach BgRemover.zip to the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          $notes = @"
-          نسخة تجريبية من BgRemover (إزالة الخلفية).
-
-          1. حمّل BgRemover.zip وفك الضغط إلى: %LOCALAPPDATA%\Programs\BgRemover
-          2. افتح cmd داخل المجلد واكتب: BgRemover.exe --install
-          3. اضغط بالزر الأيمن على صورة ← إظهار المزيد من الخيارات (Shift+F10) ← إزالة الخلفية
-
-          التفاصيل في README-ar.txt داخل الملف.
-          "@
-          gh release create $env:GITHUB_REF_NAME dist\BgRemover.zip --prerelease --title "BgRemover $env:GITHUB_REF_NAME (تجريبي)" --notes $notes --target $env:GITHUB_SHA
+        run: gh release upload "${{ github.event.release.tag_name }}" dist\BgRemover.zip --clobber --repo "${{ github.repository }}"
