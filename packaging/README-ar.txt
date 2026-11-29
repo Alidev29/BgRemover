@@ -3,7 +3,7 @@
 
 التثبيت:
 1) فك ضغط الملف في أي مكان (مثلًا سطح المكتب أو التنزيلات).
-2) اضغط مرتين على BgRemover.exe
+2) اضغط مرتين على BgRemover.exe  (في النسخة المحمولة اسمه BgRemover.cmd)
    - إذا ظهر "Windows protected your PC": اضغط More info ثم Run anyway
    - البرنامج ينسخ نفسه إلى: %LOCALAPPDATA%\Programs\BgRemover
      ويضيف القائمة، ثم يظهر إشعار "تم التثبيت".
@@ -22,12 +22,13 @@
 
 عدة صور:
 - من القائمة: حتى 15 صورة في المرة (حد من ويندوز).
-- لأكثر من ذلك: اسحب الصور وأفلتها على BgRemover.exe (تستخدم مستوى "أشخاص / منتجات").
+- لأكثر من ذلك: اسحب الصور وأفلتها على BgRemover.exe أو BgRemover.cmd (تستخدم مستوى "أشخاص / منتجات").
 
-التحديث لنسخة أحدث: فك الضغط واضغط مرتين على BgRemover.exe الجديد.
+التحديث لنسخة أحدث: فك الضغط واضغط مرتين على BgRemover الجديد.
 
 إزالة البرنامج:
    افتح cmd في  %LOCALAPPDATA%\Programs\BgRemover  واكتب:  BgRemover.exe --uninstall
+   (في النسخة المحمولة:  BgRemover.cmd --uninstall)
    ثم احذف المجلد.
 
 سجل الأخطاء:  %LOCALAPPDATA%\BgRemover\log.txt

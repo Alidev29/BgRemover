@@ -69,7 +69,7 @@ def test_cli_install_calls_shellmenu_when_frozen(tmp_path, monkeypatch):
     monkeypatch.setattr(cli.notify, "notify", lambda t, m: toasts.append(m))
     assert cli.main(["--install"]) == 0
     assert cli.main(["--uninstall"]) == 0
-    assert calls == [("install", Path(sys.executable).resolve()), ("uninstall",)]
+    assert calls == [("install", [Path(sys.executable).resolve()]), ("uninstall",)]
     assert toasts == ["تم تثبيت قائمة إزالة الخلفية", "تمت إزالة قائمة إزالة الخلفية"]
 
 

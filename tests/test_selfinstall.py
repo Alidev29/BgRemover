@@ -30,7 +30,7 @@ def test_double_click_copies_itself_and_registers_menu(packaged):
     assert cli.main([]) == 0
     assert (target / "BgRemover.exe").read_bytes() == b"exe"
     assert (target / "models" / "m.onnx").read_bytes() == b"model"
-    assert calls == [target / "BgRemover.exe"]
+    assert calls == [[target / "BgRemover.exe"]]
     assert any(m.startswith("تم التثبيت") for m in toasts)
     assert (src / "BgRemover.exe").exists()  # the unzipped copy is left alone
 
@@ -49,7 +49,7 @@ def test_double_click_inside_install_dir_only_registers(packaged, monkeypatch):
     src.rename(target)
     monkeypatch.setattr(sys, "executable", str(target / "BgRemover.exe"))
     assert cli.main([]) == 0
-    assert calls == [target / "BgRemover.exe"]
+    assert calls == [[target / "BgRemover.exe"]]
     assert any(m.startswith("تم التثبيت") for m in toasts)
 
 

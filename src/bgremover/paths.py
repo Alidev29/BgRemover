@@ -4,6 +4,28 @@ import os
 import sys
 from pathlib import Path
 
+# Set by app/run.py in the portable package (Windows Python + this app, no PyInstaller).
+PORTABLE_SCRIPT: Path | None = None
+
+
+def launcher() -> list[Path] | None:
+    """What Explorer must run to start BgRemover; None when running from source."""
+    if PORTABLE_SCRIPT is not None:
+        root = Path(PORTABLE_SCRIPT).parent.parent
+        return [root / "python" / "pythonw.exe", Path(PORTABLE_SCRIPT)]
+    if getattr(sys, "frozen", False):
+        return [Path(sys.executable).resolve()]
+    return None
+
+
+def package_root() -> Path:
+    """Folder of the installed/unzipped package (exe or python/ + app/ + models/)."""
+    if PORTABLE_SCRIPT is not None:
+        return Path(PORTABLE_SCRIPT).parent.parent
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[2]
+
 
 def app_home() -> Path:
     """Per-user data folder (queue, lock, log). Created if missing."""
@@ -24,9 +46,7 @@ def models_dir() -> Path:
     env = os.environ.get("BGREMOVER_MODELS")
     if env:
         return Path(env)
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / "models"
-    return Path(__file__).resolve().parents[2] / "models"
+    return package_root() / "models"
 
 
 def install_dir() -> Path:

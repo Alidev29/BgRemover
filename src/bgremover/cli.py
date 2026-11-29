@@ -11,7 +11,7 @@ from bgremover import notify, shellmenu
 from bgremover.imageio import SUPPORTED_EXTS, load_image, output_path_for, save_rgba
 from bgremover.jobqueue import Job, WorkerReport, enqueue, run_worker
 from bgremover.modes import Mode
-from bgremover.paths import app_home, install_dir, log_path
+from bgremover.paths import app_home, install_dir, launcher, log_path, package_root
 
 # pipeline/segment (onnxruntime, OpenCV) are imported lazily: Explorer starts one process per
 # selected file, and the ones that only wait for the worker must stay small.
@@ -58,13 +58,14 @@ def default_factory():
 
 def _self_install() -> int:
     """Double-clicked BgRemover.exe: copy the package to the install folder and add the menu."""
-    exe = Path(sys.executable).resolve()
-    src, target = exe.parent, install_dir()
+    src, target = package_root(), install_dir()
+    # Same launcher, but pointing into the install folder instead of the unzipped one.
+    installed = [target / p.relative_to(src) for p in launcher()]
     try:
-        if src != target.resolve():
+        if src.resolve() != target.resolve():
             notify.notify(notify.TITLE, "جارٍ التثبيت…")
             shutil.copytree(src, target, dirs_exist_ok=True)
-        shellmenu.install(target / exe.name)
+        shellmenu.install(installed)
     except OSError as exc:
         log.exception("self-install failed")
         notify.notify(notify.TITLE, f"تعذّر التثبيت: {exc}")
@@ -75,12 +76,12 @@ def _self_install() -> int:
 
 
 def _shell(install: bool) -> int:
-    if not getattr(sys, "frozen", False):
-        log.error("--install/--uninstall only work from the packaged BgRemover.exe")
+    if launcher() is None:
+        log.error("--install/--uninstall only work from the packaged app")
         return 2
     try:
         if install:
-            shellmenu.install(Path(sys.executable).resolve())
+            shellmenu.install(launcher())
             notify.notify(notify.TITLE, "تم تثبيت قائمة إزالة الخلفية")
         else:
             shellmenu.uninstall()
@@ -103,8 +104,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.install or args.uninstall:
         return _shell(args.install)
     if not args.paths:
-        if getattr(sys, "frozen", False):
-            return _self_install()  # the exe was double-clicked
+        if launcher() is not None:
+            return _self_install()  # the packaged app was double-clicked
         log.error("usage error: no files given")
         return 2
 

@@ -17,7 +17,15 @@ class RegValue:
     value: str
 
 
-def menu_entries(exe: Path) -> list[RegValue]:
+def _launcher_list(launcher: Path | list[Path]) -> list[Path]:
+    return [Path(launcher)] if isinstance(launcher, (str, Path)) else [Path(p) for p in launcher]
+
+
+def menu_entries(launcher: Path | list[Path]) -> list[RegValue]:
+    """launcher: the exe, or [pythonw.exe, run.py] for the portable package."""
+    parts = _launcher_list(launcher)
+    exe = parts[0]
+    prefix = " ".join(f'"{p}"' for p in parts)
     entries = []
     for ext in sorted(SUPPORTED_EXTS):
         base = BASE.format(ext=ext)
@@ -30,7 +38,7 @@ def menu_entries(exe: Path) -> list[RegValue]:
             item = f"{base}\\shell\\{i + 1}{mode.value}"
             entries += [
                 RegValue(item, "MUIVerb", LABELS[mode]),
-                RegValue(item + "\\command", "", f'"{exe}" --mode {mode.value} "%1"'),
+                RegValue(item + "\\command", "", f'{prefix} --mode {mode.value} "%1"'),
             ]
     return entries
 
@@ -40,12 +48,12 @@ def _require_windows():
         raise OSError("Windows only")
 
 
-def install(exe: Path) -> None:
+def install(launcher: Path | list[Path]) -> None:
     _require_windows()
     import winreg
 
     uninstall()
-    for e in menu_entries(Path(exe)):
+    for e in menu_entries(launcher):
         with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, e.key, 0, winreg.KEY_SET_VALUE) as k:
             winreg.SetValueEx(k, e.name or None, 0, winreg.REG_SZ, e.value)
 
