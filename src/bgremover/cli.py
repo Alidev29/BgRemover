@@ -3,6 +3,7 @@
 import argparse
 import logging
 import shutil
+import zipfile
 import sys
 import time
 from pathlib import Path
@@ -11,7 +12,7 @@ from bgremover import notify, shellmenu
 from bgremover.imageio import SUPPORTED_EXTS, load_image, output_path_for, save_rgba
 from bgremover.jobqueue import Job, WorkerReport, enqueue, run_worker
 from bgremover.modes import Mode
-from bgremover.paths import app_home, install_dir, launcher, log_path, package_root
+from bgremover.paths import MODEL_ZIP_NAME, app_home, install_dir, launcher, log_path, package_root
 
 # pipeline/segment (onnxruntime, OpenCV) are imported lazily: Explorer starts one process per
 # selected file, and the ones that only wait for the worker must stay small.
@@ -56,6 +57,33 @@ def default_factory():
     return make()
 
 
+def _install_model_zip(src: Path, target: Path) -> bool:
+    """Extract models/* from BgRemover-model.zip found next to the unzipped folder.
+
+    Returns False when the big model is still missing afterwards.
+    """
+    from bgremover.modes import MODEL_FILES
+
+    big = target / "models" / MODEL_FILES["birefnet-general"]
+    if big.exists():
+        return True
+    for folder in (src, src.parent, Path.home() / "Downloads"):
+        archive = folder / MODEL_ZIP_NAME
+        if not archive.is_file():
+            continue
+        (target / "models").mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                parts = Path(info.filename).parts
+                # only plain files directly inside models/ (no "..", no sub-folders)
+                if len(parts) == 2 and parts[0] == "models" and ".." not in parts and not info.is_dir():
+                    with z.open(info) as data, open(target / "models" / parts[1], "wb") as out:
+                        shutil.copyfileobj(data, out)
+        log.info("models extracted from %s", archive)
+        break
+    return big.exists()
+
+
 def _self_install() -> int:
     """Double-clicked BgRemover.exe: copy the package to the install folder and add the menu."""
     src, target = package_root(), install_dir()
@@ -65,6 +93,7 @@ def _self_install() -> int:
         if src.resolve() != target.resolve():
             notify.notify(notify.TITLE, "جارٍ التثبيت…")
             shutil.copytree(src, target, dirs_exist_ok=True)
+        has_big_model = _install_model_zip(src, target)
         shellmenu.install(installed)
     except OSError as exc:
         log.exception("self-install failed")
@@ -72,6 +101,12 @@ def _self_install() -> int:
         return 1
     log.info("installed to %s", target)
     notify.notify(notify.TITLE, "تم التثبيت. اضغط بالزر الأيمن على أي صورة ← إزالة الخلفية")
+    if not has_big_model:
+        notify.notify(
+            notify.TITLE,
+            f"ملاحظة: ضع {MODEL_ZIP_NAME} بجانب المجلد واضغط BgRemover مرة ثانية "
+            "لتفعيل مستويي أشخاص/منتجات ودقة قصوى",
+        )
     return 0
 
 

@@ -48,8 +48,9 @@ class ModelSpec:
 
 
 MODELS = {
-    # BiRefNet (MIT), rewritten by scripts/fix_deformconv.py to use native DeformConv.
-    "birefnet-general": ModelSpec("BiRefNet-general-epoch_244-dc.onnx", (0.229, 0.224, 0.225), True),
+    # BiRefNet (MIT), rewritten by scripts/fix_deformconv.py: native DeformConv (half the RAM)
+    # and weights stored as float16 (half the download; computed in float32).
+    "birefnet-general": ModelSpec("BiRefNet-general-epoch_244-dc-w16.onnx", (0.229, 0.224, 0.225), True),
     # IS-Net / DIS general use (Apache-2.0): ~0.7 GB RAM, ~2 s — the fast level.
     "isnet-general": ModelSpec("isnet-general-use.onnx", (1.0, 1.0, 1.0), False),
 }

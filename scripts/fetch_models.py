@@ -19,7 +19,7 @@ FILES = [
     "BiRefNet-general-epoch_244.onnx",
     "isnet-general-use.onnx",
 ]
-CONVERT = {"BiRefNet-general-epoch_244.onnx": "BiRefNet-general-epoch_244-dc.onnx"}
+CONVERT = {"BiRefNet-general-epoch_244.onnx": "BiRefNet-general-epoch_244-dc-w16.onnx"}
 MODELS = Path(__file__).resolve().parents[1] / "models"
 SUMS = MODELS / "SHA256SUMS"
 
@@ -79,7 +79,7 @@ def main() -> int:
     for src, dst in CONVERT.items():
         if not (MODELS / dst).exists():
             print(f"converting {src} -> {dst} ...", flush=True)
-            convert(MODELS / src, MODELS / dst)
+            convert(MODELS / src, MODELS / dst, fp16_weights=True)
     return 0
 
 

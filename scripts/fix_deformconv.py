@@ -7,7 +7,7 @@ model, 7.9 GB for the general one, far too much for an 8 GB laptop. Replacing ea
 of the 20 blocks with a single DeformConv (opset 19) gives the same output with far
 less memory.
 
-Usage: python scripts/fix_deformconv.py SRC.onnx DST.onnx
+Usage: python scripts/fix_deformconv.py SRC.onnx DST.onnx [--fp16-weights]
 """
 
 import re
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import onnx
-from onnx import helper, numpy_helper, version_converter
+from onnx import TensorProto, helper, numpy_helper, version_converter
 
 SCOPE_RE = re.compile(r"^(.*/atrous_conv)/")
 
@@ -58,7 +58,27 @@ def _topo_sort(graph) -> None:
     graph.node.extend(ordered)
 
 
-def convert(src: Path, dst: Path) -> int:
+def _store_weights_fp16(graph, min_size: int) -> None:
+    """Store big float32 weights as float16 + a Cast back to float32.
+
+    Halves the file (so it fits the 500 MB download limit). ONNX Runtime folds the Casts
+    when it loads the model, so inference still runs in float32.
+    """
+    casts = []
+    for init in list(graph.initializer):
+        if init.data_type == TensorProto.FLOAT and int(np.prod(init.dims)) >= min_size:
+            half = numpy_helper.from_array(numpy_helper.to_array(init).astype(np.float16), init.name + "__fp16")
+            casts.append(
+                helper.make_node("Cast", [half.name], [init.name], to=TensorProto.FLOAT, name=init.name + "__cast")
+            )
+            graph.initializer.remove(init)
+            graph.initializer.append(half)
+    nodes = list(graph.node)
+    del graph.node[:]
+    graph.node.extend(casts + nodes)
+
+
+def convert(src: Path, dst: Path, fp16_weights: bool = False, min_size: int = 1024) -> int:
     model = onnx.load(str(src))
     if model.opset_import[0].version < 19:
         model = version_converter.convert_version(model, 19)
@@ -134,6 +154,8 @@ def convert(src: Path, dst: Path) -> int:
     unused = [i for i in graph.initializer if i.name not in used]
     for i in unused:
         graph.initializer.remove(i)
+    if fp16_weights:
+        _store_weights_fp16(graph, min_size)
 
     part = Path(str(dst) + ".part")
     try:
@@ -145,10 +167,12 @@ def convert(src: Path, dst: Path) -> int:
 
 
 def main(argv: list[str]) -> int:
+    fp16 = "--fp16-weights" in argv
+    argv = [a for a in argv if a != "--fp16-weights"]
     if len(argv) != 2:
         print(__doc__)
         return 2
-    n = convert(Path(argv[0]), Path(argv[1]))
+    n = convert(Path(argv[0]), Path(argv[1]), fp16_weights=fp16)
     print(f"replaced {n} deformable conv blocks -> {argv[1]}")
     return 0
 

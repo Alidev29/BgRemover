@@ -63,7 +63,7 @@ def test_factory_caches_and_reports_missing(tmp_path, monkeypatch, tiny_model, c
     copy_model(tiny_model, tmp_path / MODEL_FILES["isnet-general"])
     f = default_factory()
     assert f("isnet-general") is f("isnet-general")
-    with pytest.raises(FileNotFoundError, match="BiRefNet-general-epoch_244-dc.onnx"):
+    with pytest.raises(FileNotFoundError, match="BiRefNet-general-epoch_244-dc-w16.onnx"):
         f("birefnet-general")
 
 

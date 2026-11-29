@@ -63,3 +63,42 @@ def test_copy_failure_is_reported(packaged, monkeypatch):
     assert cli.main([]) == 1
     assert calls == []
     assert any("تعذّر التثبيت" in m for m in toasts)
+
+
+def _model_zip(path, name):
+    import zipfile
+
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr(f"models/{name}", b"big model")
+
+
+def test_double_click_picks_up_model_zip_next_to_folder(packaged):
+    from bgremover.modes import MODEL_FILES
+    from bgremover.paths import MODEL_ZIP_NAME
+
+    src, target, _, toasts = packaged
+    big = MODEL_FILES["birefnet-general"]
+    _model_zip(src.parent / MODEL_ZIP_NAME, big)  # e.g. both files in Downloads
+    assert cli.main([]) == 0
+    assert (target / "models" / big).read_bytes() == b"big model"
+    assert not any("النموذج" in m for m in toasts)
+
+
+def test_double_click_without_model_zip_warns_but_installs(packaged):
+    src, target, calls, toasts = packaged
+    assert cli.main([]) == 0
+    assert calls  # menu installed anyway: fast and logo levels still work
+    assert any("BgRemover-model.zip" in m for m in toasts)
+
+
+def test_model_zip_only_extracts_models_folder(packaged):
+    import zipfile
+
+    from bgremover.paths import MODEL_ZIP_NAME
+
+    src, target, _, _ = packaged
+    with zipfile.ZipFile(src.parent / MODEL_ZIP_NAME, "w") as z:
+        z.writestr("../evil.txt", b"x")
+        z.writestr("models/../../evil2.txt", b"x")
+    assert cli.main([]) == 0
+    assert not (target.parent / "evil.txt").exists() and not (target.parent.parent / "evil2.txt").exists()

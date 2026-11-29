@@ -24,7 +24,7 @@ if ($LASTEXITCODE) { throw "PyInstaller failed" }
 $models = "dist\BgRemover\models"
 New-Item -ItemType Directory -Force $models | Out-Null
 if (-not $SkipModels) {
-    Copy-Item models\BiRefNet-general-epoch_244-dc.onnx, models\isnet-general-use.onnx, models\SHA256SUMS $models
+    Copy-Item models\BiRefNet-general-epoch_244-dc-w16.onnx, models\isnet-general-use.onnx, models\SHA256SUMS $models
 }
 Copy-Item packaging\README-ar.txt dist\BgRemover\
 if (Test-Path dist\BgRemover.zip) { Remove-Item dist\BgRemover.zip }

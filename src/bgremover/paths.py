@@ -4,6 +4,9 @@ import os
 import sys
 from pathlib import Path
 
+# The big model is shipped as a second download (each file must stay under 500 MB).
+MODEL_ZIP_NAME = "BgRemover-model.zip"
+
 # Set by app/run.py in the portable package (Windows Python + this app, no PyInstaller).
 PORTABLE_SCRIPT: Path | None = None
 
