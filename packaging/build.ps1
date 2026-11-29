@@ -1,11 +1,15 @@
 # Build BgRemover on Windows (Python 3.11 required: `py -3.11`).
 #   powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 # Result: dist\BgRemover\BgRemover.exe (+ models) and dist\BgRemover.zip
-param([switch]$SkipModels)
+# -Python <path to python.exe> overrides the default `py -3.11` (used by CI).
+param([switch]$SkipModels, [string]$Python = "")
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
-if (-not (Test-Path .venv-build)) { py -3.11 -m venv .venv-build }
+if (-not (Test-Path .venv-build)) {
+    if ($Python) { & $Python -m venv .venv-build } else { py -3.11 -m venv .venv-build }
+    if ($LASTEXITCODE) { throw "could not create the build venv (is Python 3.11 installed?)" }
+}
 $py = ".\.venv-build\Scripts\python.exe"
 & $py -m pip install --upgrade pip
 if ($LASTEXITCODE) { throw "pip upgrade failed" }
