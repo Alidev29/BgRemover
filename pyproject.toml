@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bgremover"
+version = "0.1.0"
+description = "Right-click background removal for Windows, fully offline"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+  "numpy>=1.26",
+  "pillow>=10.4",
+  "opencv-python-headless>=4.10",
+  "filelock>=3.15",
+  # Plain (CPU) onnxruntime on every platform: onnxruntime-directml (latest 1.24.4) has no
+  # DeformConv kernel, which the low-memory BiRefNet model needs. 1.32 verified on Windows CI.
+  "onnxruntime>=1.32",
+  "onnx>=1.16",  # the installer converts the downloaded BiRefNet on the user's PC
+  "windows-toasts>=1.3; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "qrcode>=7.4", "onnx>=1.16", "psutil>=6", "pefile>=2023.2.7"]
+build = ["pyinstaller>=6.10", "onnx>=1.16", "pefile>=2023.2.7"]
+
+[project.scripts]
+bgremover = "bgremover.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["models: needs real ONNX models"]
+addopts = "-m 'not models'"

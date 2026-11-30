@@ -1,0 +1,161 @@
+name: windows
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: python -m pip install -e ".[test,build]"
+
+      - name: Tests (incl. real registry round-trip)
+        env:
+          BGREMOVER_REGISTRY_TEST: "1"
+        run: python -m pytest -q
+
+      - name: Build exe (no models)
+        run: python -m PyInstaller --noconfirm packaging/BgRemover.spec --distpath dist --workpath build
+
+      - name: Smoke-test the exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          python -c "import numpy as np, cv2; from PIL import Image; a=np.full((300,400,3),255,np.uint8); cv2.putText(a,'LOGO',(40,200),cv2.FONT_HERSHEY_SIMPLEX,4,(20,40,160),12,cv2.LINE_AA); Image.fromarray(a).save('smoke/شعار.png')"
+          $img = (Resolve-Path 'smoke/شعار.png').Path
+          $p = Start-Process dist\BgRemover\BgRemover.exe -ArgumentList '--mode','logo',"`"$img`"" -Wait -PassThru
+          $log = Join-Path $env:LOCALAPPDATA 'BgRemover\log.txt'
+          if (Test-Path $log) { Get-Content $log -Encoding utf8 }
+          if ($p.ExitCode -ne 0) { throw "exe exit code $($p.ExitCode)" }
+          if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'toast failed' -Quiet)) { throw "toast notifications broken in the frozen exe" }
+          if (-not (Test-Path 'smoke/شعار_nobg.png')) { throw "no output written" }
+          $p = Start-Process dist\BgRemover\BgRemover.exe -ArgumentList '--install' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--install failed" }
+          reg query "HKCU\Software\Classes\SystemFileAssociations\.jpg\shell\BgRemover\shell\1accurate\command"
+          if ($LASTEXITCODE -ne 0) { throw "menu not registered" }
+          $p = Start-Process dist\BgRemover\BgRemover.exe -ArgumentList '--uninstall' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--uninstall failed" }
+          reg query "HKCU\Software\Classes\SystemFileAssociations\.jpg\shell\BgRemover" 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "menu not removed" }
+          $global:LASTEXITCODE = 0
+
+      - name: Smoke-test double-click install
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\BgRemover\BgRemover.exe -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content (Join-Path $env:LOCALAPPDATA 'BgRemover\log.txt') -Encoding utf8; throw "double-click install failed" }
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\BgRemover\BgRemover.exe'
+          if (-not (Test-Path $installed)) { throw "not copied to $installed" }
+          $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\SystemFileAssociations\.jpg\shell\BgRemover\shell\1accurate\command').'(default)'
+          Write-Host "menu command: $cmd"
+          if ($cmd -notlike "*Programs\BgRemover\BgRemover.exe*") { throw "menu points to the wrong exe" }
+          $p = Start-Process $installed -ArgumentList '--uninstall' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--uninstall failed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BgRemover-exe-without-models
+          path: dist/BgRemover
+          retention-days: 7
+
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build the program zip (no models inside)
+        run: |
+          python -m pip install numpy pillow opencv-python-headless pefile
+          python scripts/build_portable.py --out dist-portable
+          python scripts/check_dlls.py dist-portable\BgRemover
+          Get-ChildItem dist-portable -Filter *.zip | ForEach-Object { "{0}  {1:N0} MiB" -f $_.Name, ($_.Length / 1MB) }
+
+      - name: Do what the user does (unzip, double-click; models download on first install)
+        shell: pwsh
+        env:
+          BGREMOVER_NO_PAUSE: "1"  # BgRemover.cmd would otherwise wait for a key at the end
+        run: |
+          New-Item -ItemType Directory -Force dl | Out-Null
+          Expand-Archive dist-portable\BgRemover-portable.zip -DestinationPath dl\BgRemover
+          $root = (Resolve-Path dl\BgRemover).Path
+          $t0 = Get-Date
+          Start-Process cmd.exe -ArgumentList '/c',"`"$root\BgRemover.cmd`"" -Wait
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\BgRemover'
+          $log = Join-Path $env:LOCALAPPDATA 'BgRemover\log.txt'
+          $key = 'HKCU:\Software\Classes\SystemFileAssociations\.jpg\shell\BgRemover\shell\1accurate\command'
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $key); $i++) { Start-Sleep 2 }
+          if (-not (Test-Path $key)) { Get-Content $log -Encoding utf8; throw "menu not installed" }
+          Write-Host "menu installed after $([math]::Round(((Get-Date) - $t0).TotalSeconds))s"
+          # the same process then downloads both models and converts BiRefNet
+          for ($i = 0; $i -lt 180 -and -not (Select-String -Path $log -Pattern 'model downloaded to|model download failed' -Quiet); $i++) { Start-Sleep 5 }
+          Get-Content $log -Encoding utf8
+          if (-not (Select-String -Path $log -Pattern 'model downloaded to' -Quiet)) { throw "model download did not finish" }
+          Write-Host "models ready after $([math]::Round(((Get-Date) - $t0).TotalSeconds))s"
+          Get-ChildItem "$installed\models" | ForEach-Object { "{0}  {1:N0} MiB" -f $_.Name, ($_.Length / 1MB) }
+          $cmd = (Get-ItemProperty $key).'(default)'
+          Write-Host "menu command: $cmd"
+          if ($cmd -notlike "*$installed\python\pythonw.exe*") { throw "menu points to the wrong place" }
+
+      - name: Update over the installed version while it is running (no manual delete)
+        shell: pwsh
+        env:
+          BGREMOVER_NO_PAUSE: "1"
+        run: |
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\BgRemover'
+          $log = Join-Path $env:LOCALAPPDATA 'BgRemover\log.txt'
+          # stands in for an old version that is still busy (e.g. downloading)
+          $old = Start-Process "$installed\python\pythonw.exe" -ArgumentList '-c','"import time; time.sleep(900)"' -PassThru
+          Start-Sleep 2
+          if (-not (Get-Process -Id $old.Id -ErrorAction SilentlyContinue)) { throw "stand-in old process did not start" }
+          New-Item -ItemType Directory -Force dl2 | Out-Null
+          Expand-Archive dist-portable\BgRemover-portable.zip -DestinationPath dl2\BgRemover
+          $root = (Resolve-Path dl2\BgRemover).Path
+          $t0 = Get-Date
+          Start-Process cmd.exe -ArgumentList '/c',"`"$root\BgRemover.cmd`"" -Wait
+          Get-Content $log -Encoding utf8 | Select-Object -Last 6
+          if (Get-Process -Id $old.Id -ErrorAction SilentlyContinue) { throw "the running old version was not closed" }
+          if (-not (Select-String -Path $log -Pattern 'closed [1-9][0-9]* running old process' -Quiet)) { throw "closing not logged" }
+          if (-not (Test-Path "$installed\models\BiRefNet-general-epoch_244-dc-w16.onnx")) { throw "models lost in the update" }
+          if (Test-Path "$installed.old") { throw "old copy left behind" }
+          Write-Host "update done in $([math]::Round(((Get-Date) - $t0).TotalSeconds))s, models kept"
+
+      - name: Process images with the installed copy (as the menu would)
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8  # the CI console can't print Arabic file names otherwise
+        run: |
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          python -c "import numpy as np, cv2; from PIL import Image; h,w=3000,4000; img=np.zeros((h,w,3),np.uint8); img[:]=np.linspace(60,200,w,dtype=np.uint8)[None,:,None]; cv2.ellipse(img,(w//2,h//2+300),(900,1200),0,0,360,(40,60,150),-1); cv2.circle(img,(w//2,h//2-900),420,(225,225,230),-1); Image.fromarray(img).save('smoke/صورة.jpg', quality=92); a=np.full((300,400,3),255,np.uint8); cv2.putText(a,'LOGO',(40,200),cv2.FONT_HERSHEY_SIMPLEX,4,(20,40,160),12,cv2.LINE_AA); Image.fromarray(a).save('smoke/شعار.png')"
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\BgRemover'
+          $pyw = "$installed\python\pythonw.exe"; $run = "$installed\app\run.py"
+          $log = Join-Path $env:LOCALAPPDATA 'BgRemover\log.txt'
+          $jobs = @(@('accurate','smoke\صورة.jpg'), @('fast','smoke\صورة.jpg'), @('logo','smoke\شعار.png'))
+          # leftovers of another Python must not break ours (python311._pth isolates it)
+          $env:PYTHONHOME = 'C:\no-such-python'; $env:PYTHONPATH = 'C:\no-such-path'
+          foreach ($j in $jobs) {
+            $img = (Resolve-Path $j[1]).Path
+            $t = Measure-Command { $p = Start-Process $pyw -ArgumentList "`"$run`"",'--mode',$j[0],"`"$img`"" -Wait -PassThru }
+            Write-Host "$($j[0]) exit=$($p.ExitCode) seconds=$([math]::Round($t.TotalSeconds,1))"
+            if ($p.ExitCode -ne 0) { Get-Content $log -Encoding utf8; throw "$($j[0]) failed" }
+          }
+          Remove-Item Env:PYTHONHOME, Env:PYTHONPATH
+          Get-Content $log -Encoding utf8
+          if (Select-String -Path $log -Pattern 'toast failed' -Quiet) { throw "toasts broken" }
+          $outs = @(Get-ChildItem smoke -Filter '*_nobg*.png')
+          if ($outs.Count -ne 3) { throw "expected 3 outputs, got $($outs.Count)" }
+          python -c "from PIL import Image; import glob; [print(f, Image.open(f).size, Image.open(f).getchannel('A').getextrema()) for f in glob.glob('smoke/*_nobg*.png')]"
+          $p = Start-Process $pyw -ArgumentList "`"$run`"",'--uninstall' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--uninstall failed" }
