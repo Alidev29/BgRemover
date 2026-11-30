@@ -185,3 +185,32 @@ def test_model_zip_only_extracts_known_model_names(packaged):
     assert cli.main([]) == 0
     assert not (target.parent / "evil.txt").exists() and not (target.parent.parent / "evil2.txt").exists()
     assert sorted(p.name for p in (target / "models").iterdir()) == ["m.onnx"]
+
+
+def test_update_closes_a_running_old_version_and_replaces_it(packaged, monkeypatch):
+    src, target, calls, toasts = packaged
+    (target / "models").mkdir(parents=True)
+    (target / "old.txt").write_text("old version")
+    stopped, attempts = [], []
+    real_rename = cli._rename
+
+    def rename_busy_once(a, b):
+        attempts.append(a)
+        if len(attempts) == 1:
+            raise PermissionError("in use by the running old version")
+        real_rename(a, b)
+
+    monkeypatch.setattr(cli, "_rename", rename_busy_once)
+    monkeypatch.setattr(cli, "_stop_processes_in", lambda folder: stopped.append(folder) or 1)
+    monkeypatch.setattr(cli, "RENAME_RETRY_DELAY", 0)
+    assert cli.main([]) == 0
+    assert stopped == [target]
+    assert not (target / "old.txt").exists() and (target / "BgRemover.exe").exists()
+
+
+def test_update_keeps_an_interrupted_download_so_it_resumes(packaged):
+    src, target, calls, toasts = packaged
+    (target / "models").mkdir(parents=True)
+    (target / "models" / "BiRefNet-general-epoch_244.onnx.download").write_bytes(b"half")
+    assert cli.main([]) == 0
+    assert (target / "models" / "BiRefNet-general-epoch_244.onnx.download").read_bytes() == b"half"

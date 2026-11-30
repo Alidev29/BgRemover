@@ -109,6 +109,29 @@ jobs:
           Write-Host "menu command: $cmd"
           if ($cmd -notlike "*$installed\python\pythonw.exe*") { throw "menu points to the wrong place" }
 
+      - name: Update over the installed version while it is running (no manual delete)
+        shell: pwsh
+        env:
+          BGREMOVER_NO_PAUSE: "1"
+        run: |
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\BgRemover'
+          $log = Join-Path $env:LOCALAPPDATA 'BgRemover\log.txt'
+          # stands in for an old version that is still busy (e.g. downloading)
+          $old = Start-Process "$installed\python\pythonw.exe" -ArgumentList '-c','"import time; time.sleep(900)"' -PassThru
+          Start-Sleep 2
+          if (-not (Get-Process -Id $old.Id -ErrorAction SilentlyContinue)) { throw "stand-in old process did not start" }
+          New-Item -ItemType Directory -Force dl2 | Out-Null
+          Expand-Archive dist-portable\BgRemover-portable.zip -DestinationPath dl2\BgRemover
+          $root = (Resolve-Path dl2\BgRemover).Path
+          $t0 = Get-Date
+          Start-Process cmd.exe -ArgumentList '/c',"`"$root\BgRemover.cmd`"" -Wait
+          Get-Content $log -Encoding utf8 | Select-Object -Last 6
+          if (Get-Process -Id $old.Id -ErrorAction SilentlyContinue) { throw "the running old version was not closed" }
+          if (-not (Select-String -Path $log -Pattern 'closed [1-9][0-9]* running old process' -Quiet)) { throw "closing not logged" }
+          if (-not (Test-Path "$installed\models\BiRefNet-general-epoch_244-dc-w16.onnx")) { throw "models lost in the update" }
+          if (Test-Path "$installed.old") { throw "old copy left behind" }
+          Write-Host "update done in $([math]::Round(((Get-Date) - $t0).TotalSeconds))s, models kept"
+
       - name: Process images with the installed copy (as the menu would)
         shell: pwsh
         env:

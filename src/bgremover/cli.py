@@ -2,11 +2,12 @@
 
 import argparse
 import logging
+import os
 import shutil
 import subprocess
-import zipfile
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 from bgremover import notify, paths, shellmenu
@@ -98,8 +99,61 @@ def _install_model_zip(src: Path, target: Path) -> bool:
     return _all_models_present(target)
 
 
-def _copy_package(src: Path, target: Path) -> None:
-    """Install a fresh copy (removes files of an older version) but keep downloaded models."""
+RENAME_RETRY_DELAY = 0.5  # seconds between tries while the closed old version releases its files
+
+
+def _rename(a: Path, b: Path) -> None:
+    a.rename(b)
+
+
+def _processes_running_from(folder: Path) -> list[int]:
+    """PIDs of programs started from inside folder (an older BgRemover still running)."""
+    if sys.platform != "win32":
+        return []
+    quoted = str(folder).replace("'", "''")
+    script = (
+        f"Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith('{quoted}\\', "
+        "[StringComparison]::OrdinalIgnoreCase) }} | ForEach-Object { $_.Id }"
+    )
+    result = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    return [int(x) for x in result.stdout.split() if x.isdigit() and int(x) != os.getpid()]
+
+
+def _stop_processes_in(folder: Path) -> int:
+    """Close an older BgRemover that is still running (e.g. a background download)."""
+    pids = _processes_running_from(folder)
+    for pid in pids:
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    return len(pids)
+
+
+def _move_aside(target: Path, old: Path, say) -> None:
+    """Rename the old install out of the way; close it first if it is still running."""
+    try:
+        _rename(target, old)
+        return
+    except PermissionError:
+        say("\nAn older BgRemover is still running: closing it ...", end=" ", flush=True)
+        log.info("closed %d running old process(es)", _stop_processes_in(target))
+    for attempt in range(10):
+        time.sleep(RENAME_RETRY_DELAY)
+        try:
+            _rename(target, old)
+            say("done")
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+
+
+def _copy_package(src: Path, target: Path, say=lambda *a, **k: None) -> None:
+    """Install a fresh copy over an older one, automatically: removes the old version's files
+    (closing it if it is still running) but keeps the downloaded models and any partial download.
+    """
     from bgremover.modes import MODEL_FILES
 
     staging = target.with_name(target.name + ".new")
@@ -108,12 +162,13 @@ def _copy_package(src: Path, target: Path) -> None:
     shutil.copytree(src, staging)
     if target.exists():
         (staging / "models").mkdir(exist_ok=True)
-        for name in MODEL_FILES.values():  # don't make the user download 1 GB again
-            kept = target / "models" / name
-            if kept.exists() and not (staging / "models" / name).exists():
-                shutil.move(str(kept), str(staging / "models" / name))
+        keep = [target / "models" / name for name in MODEL_FILES.values()]  # don't download 1 GB again
+        keep += list((target / "models").glob("*.download"))  # an interrupted download resumes
+        for kept in keep:
+            if kept.exists() and not (staging / "models" / kept.name).exists():
+                shutil.move(str(kept), str(staging / "models" / kept.name))
         shutil.rmtree(old, ignore_errors=True)
-        target.rename(old)  # fails if files are in use; reported to the user
+        _move_aside(target, old, say)
     staging.rename(target)
     shutil.rmtree(old, ignore_errors=True)
 
@@ -154,8 +209,9 @@ def _self_install(console: bool = False) -> int:
     try:
         if from_unzipped:
             notify.notify(notify.TITLE, "جارٍ التثبيت…")
-            say(f"Installing to {target} ...", end=" ", flush=True)
-            _copy_package(src, target)
+            updating = target.exists()
+            say(f"{'Updating' if updating else 'Installing to'} {target} ...", end=" ", flush=True)
+            _copy_package(src, target, say)
             say("done")
         has_models = _install_model_zip(src, target)
         say("Right-click menu ...", end=" ", flush=True)
