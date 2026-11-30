@@ -72,12 +72,24 @@ def test_opaque_region_rgb_unchanged_in_max():
 def test_logo_qr_area_keeps_original_rgb():
     import qrcode
 
-    img = np.array(qrcode.make("https://example.com/qr").convert("RGB"))
-    res = remove_background(LoadedImage(img, None, None), Mode.LOGO, FakeFactory())
-    h, w = img.shape[:2]
-    centre = (slice(h // 3, 2 * h // 3), slice(w // 3, 2 * w // 3))
+    flyer = np.full((1400, 1000, 3), 255, np.uint8)
+    qr = np.array(qrcode.make("https://example.com/qr").convert("RGB").resize((420, 420)))
+    flyer[800:1220, 290:710] = qr
+    res = remove_background(LoadedImage(flyer, None, None), Mode.LOGO, FakeFactory())
+    centre = (slice(900, 1120), slice(390, 610))
     assert (res.rgba[centre][..., 3] == 255).all()
-    assert (res.rgba[centre][..., :3] == img[centre]).all()
+    assert (res.rgba[centre][..., :3] == flyer[centre]).all()
+
+
+def test_logo_on_image_that_is_only_a_qr_removes_the_white():
+    from test_colorkey import qr_filling_the_picture
+
+    img = qr_filling_the_picture()
+    res = remove_background(LoadedImage(img, None, None), Mode.LOGO, FakeFactory())
+    alpha = res.rgba[..., 3]
+    assert (alpha == 0).mean() > 0.4
+    black = (img == 0).all(axis=2)
+    assert (alpha[black] == 255).all()  # every black module stays black and opaque
 
 
 def test_logo_on_already_transparent_png_keeps_logo():

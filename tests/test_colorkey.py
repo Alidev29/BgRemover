@@ -50,31 +50,61 @@ def test_light_coloured_logo_stays_opaque():
     assert alpha[30, 30] == 1.0 and tuple(fg[30, 30]) == (255, 210, 0)
 
 
+def qr_filling_the_picture():
+    """Like the owner's file: a QR that fills a 1000x1000 picture with a narrow white margin."""
+    qr = qrcode.QRCode(border=1, box_size=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    qr.add_data("https://example.com/menu/table-12")
+    small = np.array(qr.make_image().convert("RGB"))
+    return cv2.resize(small, (1000, 1000), interpolation=cv2.INTER_NEAREST)
+
+
 def _qr_image():
     return np.array(qrcode.make(PAYLOAD).convert("RGB"))
 
 
-def _on_black(fg, alpha):
-    return (fg.astype(np.float32) * alpha[..., None]).astype(np.uint8)
+def _qr_on_flyer():
+    """A QR that is a small part of a bigger design (e.g. a menu or a sticker)."""
+    flyer = np.full((1400, 1000, 3), 255, np.uint8)
+    cv2.putText(flyer, "MENU", (220, 300), cv2.FONT_HERSHEY_SIMPLEX, 6, (20, 40, 160), 20, cv2.LINE_AA)
+    qr = cv2.resize(_qr_image(), (420, 420), interpolation=cv2.INTER_NEAREST)
+    flyer[800:1220, 290:710] = qr
+    return flyer
 
 
-def test_qr_still_scans_on_black():
-    img = _qr_image()
-    bs = border_stats(img)
-    a, fg = color_key(img, bs.color)
+def _on(bg_value, fg, alpha):
+    a = alpha[..., None]
+    return (fg.astype(np.float32) * a + bg_value * (1 - a)).astype(np.uint8)
+
+
+def test_qr_inside_a_design_still_scans_on_black():
+    img = _qr_on_flyer()
+    a, fg = color_key(img, border_stats(img).color)
     a, protected = protect_qr(img, a)
     assert protected.any()
     fg = np.where(protected[..., None], img, fg)
-    text, *_ = cv2.QRCodeDetector().detectAndDecode(_on_black(fg, a))
+    text, *_ = cv2.QRCodeDetector().detectAndDecode(_on(0, fg, a))
     assert text == PAYLOAD
 
 
-def test_qr_unprotected_does_not_scan_on_black():
+def test_qr_inside_a_design_unprotected_does_not_scan_on_black():
     # Documents why protect_qr exists.
-    img = _qr_image()
+    img = _qr_on_flyer()
     a, fg = color_key(img, border_stats(img).color)
-    text, *_ = cv2.QRCodeDetector().detectAndDecode(_on_black(fg, a))
+    text, *_ = cv2.QRCodeDetector().detectAndDecode(_on(0, fg, a))
     assert text != PAYLOAD
+
+
+def test_image_that_is_only_a_qr_loses_its_white_background():
+    # Same layout as the owner's file, reported as "QR not working" (nothing was removed).
+    img = qr_filling_the_picture()
+    a, fg = color_key(img, border_stats(img).color)
+    a2, protected = protect_qr(img, a)
+    assert not protected.any()
+    assert (a2 == 0).mean() > 0.4  # the white is transparent
+    # placed on white it looks like the original again (so it scans like the original did);
+    # near-white pixels within the keying tolerance (T_LO) become pure white
+    diff = np.abs(_on(255, fg, a2).astype(int) - img.astype(int))
+    assert diff.max() <= 12 and diff.mean() < 0.5
 
 
 def test_no_qr_leaves_alpha_unchanged():

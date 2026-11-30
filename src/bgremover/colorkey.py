@@ -9,6 +9,9 @@ T_LO = 12.0  # RGB distance at or below which a pixel is background
 T_HI = 40.0  # RGB distance above which a pixel is solid foreground
 UNIFORM_P95 = 20.0
 QR_MARGIN = 0.15  # quiet zone kept around a detected QR, as a fraction of its side
+# A QR covering at least this share of the picture IS the picture: the user wants its white
+# removed (it will go on their own light design), so it is not protected.
+QR_ONLY_AREA = 0.35
 
 
 @dataclass
@@ -72,22 +75,34 @@ def color_key(rgb: np.ndarray, bg: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return alpha, np.clip(np.round(unmixed), 0, 255).astype(np.uint8)
 
 
+def _find_qr_quads(rgb: np.ndarray) -> list[np.ndarray]:
+    detector = cv2.QRCodeDetector()
+    found, points = detector.detectMulti(rgb)
+    if found and points is not None:
+        return [np.asarray(q, np.float32).reshape(4, 2) for q in points]
+    # detectMulti misses some codes that the single-code detector finds (seen on a menu design)
+    found, points = detector.detect(rgb)
+    if found and points is not None:
+        return [np.asarray(points, np.float32).reshape(4, 2)]
+    return []
+
+
 def protect_qr(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Keep detected QR codes (plus a quiet zone) fully opaque so they still scan.
+    """Keep QR codes that are part of a bigger design (plus a quiet zone) fully opaque, so they
+    still scan wherever the design is placed. A picture that is only a QR is left alone.
 
     Returns (alpha, protected_mask bool (H,W)).
     """
     h, w = alpha.shape
     protected = np.zeros((h, w), np.uint8)
-    found, points = cv2.QRCodeDetector().detectMulti(rgb)
-    if found and points is not None:
-        for quad in points:
-            quad = np.asarray(quad, np.float32).reshape(4, 2)
-            centre = quad.mean(axis=0)
-            grown = centre + (quad - centre) * (1 + 2 * QR_MARGIN)
-            grown[:, 0] = np.clip(grown[:, 0], 0, w - 1)
-            grown[:, 1] = np.clip(grown[:, 1], 0, h - 1)
-            cv2.fillPoly(protected, [np.round(grown).astype(np.int32)], 1)
+    for quad in _find_qr_quads(rgb):
+        if cv2.contourArea(quad) >= QR_ONLY_AREA * h * w:
+            continue
+        centre = quad.mean(axis=0)
+        grown = centre + (quad - centre) * (1 + 2 * QR_MARGIN)
+        grown[:, 0] = np.clip(grown[:, 0], 0, w - 1)
+        grown[:, 1] = np.clip(grown[:, 1], 0, h - 1)
+        cv2.fillPoly(protected, [np.round(grown).astype(np.int32)], 1)
     mask = protected.astype(bool)
     out = alpha.copy()
     out[mask] = 1.0
