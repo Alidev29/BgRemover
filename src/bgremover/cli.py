@@ -131,23 +131,27 @@ def _stop_processes_in(folder: Path) -> int:
     return len(pids)
 
 
-def _move_aside(target: Path, old: Path, say) -> None:
-    """Rename the old install out of the way; close it first if it is still running."""
-    try:
-        _rename(target, old)
+def _close_running(folder: Path, say) -> None:
+    """Close an older BgRemover still running from folder (Windows lets the folder be renamed
+    while it runs, so it would keep running from the old files)."""
+    if not folder.exists():
         return
-    except PermissionError:
-        say("\nAn older BgRemover is still running: closing it ...", end=" ", flush=True)
-        log.info("closed %d running old process(es)", _stop_processes_in(target))
+    closed = _stop_processes_in(folder)
+    if closed:
+        say(f"\nClosed {closed} running older BgRemover process(es).", end=" ", flush=True)
+        log.info("closed %d running old process(es) in %s", closed, folder)
+
+
+def _move_aside(target: Path, old: Path) -> None:
+    """Rename the old install out of the way, retrying while closed processes release files."""
     for attempt in range(10):
-        time.sleep(RENAME_RETRY_DELAY)
         try:
             _rename(target, old)
-            say("done")
             return
         except PermissionError:
             if attempt == 9:
                 raise
+            time.sleep(RENAME_RETRY_DELAY)
 
 
 def _copy_package(src: Path, target: Path, say=lambda *a, **k: None) -> None:
@@ -167,8 +171,10 @@ def _copy_package(src: Path, target: Path, say=lambda *a, **k: None) -> None:
         for kept in keep:
             if kept.exists() and not (staging / "models" / kept.name).exists():
                 shutil.move(str(kept), str(staging / "models" / kept.name))
+        _close_running(old, say)  # leftovers of an earlier update
         shutil.rmtree(old, ignore_errors=True)
-        _move_aside(target, old, say)
+        _close_running(target, say)
+        _move_aside(target, old)
     staging.rename(target)
     shutil.rmtree(old, ignore_errors=True)
 

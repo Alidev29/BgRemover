@@ -202,6 +202,7 @@ def test_update_closes_a_running_old_version_and_replaces_it(packaged, monkeypat
 
     monkeypatch.setattr(cli, "_rename", rename_busy_once)
     monkeypatch.setattr(cli, "_stop_processes_in", lambda folder: stopped.append(folder) or 1)
+    # (the old copy is closed first, even though Windows would let its folder be renamed)
     monkeypatch.setattr(cli, "RENAME_RETRY_DELAY", 0)
     assert cli.main([]) == 0
     assert stopped == [target]
