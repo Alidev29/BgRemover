@@ -92,3 +92,23 @@ def test_missing_big_model_tells_user_how_to_get_it(env, monkeypatch):
     assert cli.main(["--mode", "accurate", str(_img(tmp / "a.png"))]) == 1
     assert spawned == [[str(cli.Path("C:/P/BgRemover.exe")), "--download-models"]]  # starts the download
     assert any("بدأ تحميله" in m for _, m in toasts)
+
+
+def test_missing_model_opens_a_progress_window_in_the_portable_package(env, monkeypatch):
+    tmp, _, toasts = env
+
+    def no_model():
+        def get(key):
+            raise FileNotFoundError("model file missing: C:/x/models/big.onnx")
+
+        return get
+
+    monkeypatch.setattr(cli, "default_factory", no_model)
+    py = [cli.Path("C:/P/python/python.exe"), cli.Path("C:/P/app/run.py")]
+    monkeypatch.setattr(cli.paths, "launcher", lambda: [cli.Path("C:/P/python/pythonw.exe"), py[1]])
+    monkeypatch.setattr(cli.paths, "console_launcher", lambda: py)
+    windows = []
+    monkeypatch.setattr(cli, "_spawn_console", lambda cmd: windows.append(cmd))
+    monkeypatch.setattr(cli, "_spawn", lambda cmd: windows.append(("hidden", cmd)))
+    assert cli.main(["--mode", "accurate", str(_img(tmp / "a.png"))]) == 1
+    assert windows == [[str(p) for p in py] + ["--download-models", "--console", "--pause"]]

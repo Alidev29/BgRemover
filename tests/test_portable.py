@@ -61,7 +61,7 @@ def test_portable_double_click_installs_copy(portable, tmp_path, monkeypatch):
     monkeypatch.setattr(cli.notify, "notify", lambda t, m: toasts.append(m))
     from bgremover import modelprep
 
-    monkeypatch.setattr(modelprep, "ensure_models", lambda models_dir: [])  # no network in tests
+    monkeypatch.setattr(modelprep, "ensure_models", lambda models_dir, ui=None: [])  # no network in tests
     spawned = []
     monkeypatch.setattr(cli, "_spawn", lambda cmd: spawned.append(cmd))
     assert cli.main([]) == 0
@@ -79,3 +79,68 @@ def test_unzipped_copy_uses_the_installed_models(portable, tmp_path, monkeypatch
     (target / "models").mkdir(parents=True)
     monkeypatch.setenv("BGREMOVER_INSTALL_DIR", str(target))
     assert paths.models_dir() == target / "models"
+
+
+def test_setup_shows_progress_in_a_console_and_downloads_in_the_installed_copy(portable, tmp_path, monkeypatch, capsys):
+    target = tmp_path / "LocalAppData" / "Programs" / "BgRemover"
+    (portable / "python" / "python.exe").write_bytes(b"py")
+    monkeypatch.setenv("BGREMOVER_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("BGREMOVER_INSTALL_DIR", str(target))
+    monkeypatch.setattr(cli.shellmenu, "install", lambda launcher: None)
+    monkeypatch.setattr(cli.notify, "notify", lambda t, m: None)
+    ran = []
+    monkeypatch.setattr(cli, "_run", lambda cmd: ran.append(cmd) or 0)
+    assert cli.main(["--setup"]) == 0
+    out = capsys.readouterr().out
+    assert "Installing to" in out and "Right-click menu" in out
+    # the installed copy downloads, in this same window, so the unzipped folder isn't needed
+    assert ran == [[str(target / "python" / "python.exe"), str(target / "app" / "run.py"), "--download-models", "--console"]]
+
+
+def test_console_launcher(portable):
+    assert paths.console_launcher() == [portable / "python" / "python.exe", portable / "app" / "run.py"]
+
+
+def test_console_download_prints_progress(portable, tmp_path, monkeypatch, capsys):
+    from bgremover import modelprep
+
+    monkeypatch.setenv("BGREMOVER_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(cli.notify, "notify", lambda t, m: None)
+
+    def fake_ensure(models_dir, ui):
+        ui.start_model(1, 1, "isnet-general-use.onnx")
+        ui.progress(10, 10)
+
+    monkeypatch.setattr(modelprep, "ensure_models", fake_ensure)
+    assert cli.main(["--download-models", "--console"]) == 0
+    out = capsys.readouterr().out
+    assert "[1/1] isnet-general-use.onnx" in out and "All done" in out
+
+
+def test_console_download_explains_network_errors(portable, tmp_path, monkeypatch, capsys):
+    import urllib.error
+
+    from bgremover import modelprep
+
+    monkeypatch.setenv("BGREMOVER_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(cli.notify, "notify", lambda t, m: None)
+
+    def offline(models_dir, ui):
+        raise urllib.error.URLError("[Errno 11001] getaddrinfo failed")
+
+    monkeypatch.setattr(modelprep, "ensure_models", offline)
+    assert cli.main(["--download-models", "--console"]) == 1
+    out = capsys.readouterr().out
+    assert "FAILED: no internet connection" in out and "getaddrinfo failed" in out
+
+
+def test_launcher_cmd_shows_a_window_for_setup():
+    import importlib.util
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("build_portable", root / "scripts" / "build_portable.py")
+    bp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bp)
+    cmd = bp.LAUNCHER_CMD
+    assert '"%~dp0python\\python.exe" "%~dp0app\\run.py" --setup' in cmd  # double-click: visible window
+    assert 'start "" "%~dp0python\\pythonw.exe" "%~dp0app\\run.py" %*' in cmd  # dropped files: no window

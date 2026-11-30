@@ -68,6 +68,14 @@ LAUNCHER_CMD = (
     "  pause\r\n"
     "  exit /b 1\r\n"
     ")\r\n"
+    # double-click (no files): install with a visible window showing every step and the download
+    'if "%~1"=="" (\r\n'
+    "  title BgRemover setup\r\n"
+    '  "%~dp0python\\python.exe" "%~dp0app\\run.py" --setup\r\n'
+    "  if not defined BGREMOVER_NO_PAUSE pause\r\n"
+    "  exit /b\r\n"
+    ")\r\n"
+    # files dropped on it: process them without any window
     'start "" "%~dp0python\\pythonw.exe" "%~dp0app\\run.py" %*\r\n'
 )
 

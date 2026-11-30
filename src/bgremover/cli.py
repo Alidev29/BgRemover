@@ -49,6 +49,9 @@ def _parse(argv):
     g.add_argument("--install", action="store_true")
     g.add_argument("--uninstall", action="store_true")
     g.add_argument("--download-models", action="store_true")  # used by the installer/menu
+    g.add_argument("--setup", action="store_true")  # BgRemover.cmd double-click: install with a window
+    p.add_argument("--console", action="store_true")  # print download progress
+    p.add_argument("--pause", action="store_true")  # wait for Enter before closing the window
     p.add_argument("paths", nargs="*")
     return p.parse_args(argv)
 
@@ -123,31 +126,79 @@ def _spawn(cmd: list[str]) -> None:
     subprocess.Popen(cmd, creationflags=flags, close_fds=True)
 
 
-def _self_install() -> int:
-    """Double-clicked BgRemover: copy the package to the install folder and add the menu."""
+def _spawn_console(cmd: list[str]) -> None:
+    """Start a process in its own console window (the download progress window)."""
+    flags = subprocess.CREATE_NEW_CONSOLE if sys.platform == "win32" else 0
+    subprocess.Popen(cmd, creationflags=flags, close_fds=True)
+
+
+def _run(cmd: list[str]) -> int:
+    """Run a process in this same console window and wait for it."""
+    return subprocess.run(cmd).returncode
+
+
+def _self_install(console: bool = False) -> int:
+    """Double-clicked BgRemover: copy the package to the install folder and add the menu.
+
+    console=True (BgRemover.cmd in the portable package): every step is printed in the window.
+    """
+    say = print if console else (lambda *a, **k: None)
     src, target = package_root(), install_dir()
-    # Same launcher, but pointing into the install folder instead of the unzipped one.
-    installed = [target / p.relative_to(src) for p in paths.launcher()]
+
+    def into_target(launcher_paths):  # same command, pointing into the install folder
+        return [target / p.relative_to(src) for p in launcher_paths]
+
+    installed = into_target(paths.launcher())
     from_unzipped = src.resolve() != target.resolve()
+    say("BgRemover setup\n")
     try:
         if from_unzipped:
             notify.notify(notify.TITLE, "جارٍ التثبيت…")
+            say(f"Installing to {target} ...", end=" ", flush=True)
             _copy_package(src, target)
+            say("done")
         has_models = _install_model_zip(src, target)
+        say("Right-click menu ...", end=" ", flush=True)
         shellmenu.install(installed)  # menu first: fast and logo work while the model downloads
+        say("done")
     except OSError as exc:
         log.exception("self-install failed")
+        say(f"\nFAILED: {_english_reason(exc)}\n  details: {exc}")
         notify.notify(notify.TITLE, f"تعذّر التثبيت: {_arabic_reason(exc)}")
         return 1
     log.info("installed to %s", target)
     notify.notify(notify.TITLE, "تم التثبيت. اضغط بالزر الأيمن على أي صورة ← إزالة الخلفية")
-    if not has_models:
-        if from_unzipped:
-            # the installed copy downloads, so the unzipped folder can be deleted right away
-            _spawn([str(p) for p in installed] + ["--download-models"])
-        else:
-            _download_models(target / "models")
-    return 0
+    if has_models:
+        say("\nAll models already present. Every level is ready.")
+        return 0
+    if console and from_unzipped:
+        # the installed copy downloads (in this window), so the unzipped folder isn't needed later
+        return _run([str(p) for p in into_target(paths.console_launcher())] + ["--download-models", "--console"])
+    if console:
+        return _download_models(target / "models", console=True)
+    if from_unzipped:
+        _spawn([str(p) for p in installed] + ["--download-models"])  # exe: no console, toasts only
+        return 0
+    return _download_models(target / "models")
+
+
+def _english_reason(exc: BaseException) -> str:
+    """Short English explanation for the progress window."""
+    import errno
+    import http.client
+    import urllib.error
+
+    from bgremover import modelprep
+
+    if isinstance(exc, modelprep.NotEnoughSpace) or (isinstance(exc, OSError) and exc.errno == errno.ENOSPC):
+        return "not enough free disk space"
+    if isinstance(exc, PermissionError):
+        return "files are in use; close any running BgRemover job and try again"
+    if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException)):
+        return "no internet connection or the server did not respond"
+    if isinstance(exc, ValueError) and "checksum" in str(exc):
+        return "the downloaded file was damaged; run again to retry"
+    return "unexpected error"
 
 
 def _arabic_reason(exc: BaseException) -> str:
@@ -171,27 +222,48 @@ def _arabic_reason(exc: BaseException) -> str:
     return str(exc)
 
 
-def _download_models(models_dir: Path) -> int:
-    """One-time download of the models (fast one first, then BiRefNet, converted on the PC)."""
+def _download_models(models_dir: Path, console: bool = False, pause: bool = False) -> int:
+    """One-time download of the models (fast one first, then BiRefNet, converted on the PC).
+
+    console=True: show progress, retries and errors in this console window.
+    """
     from bgremover import modelprep  # imports onnx: only needed here
 
+    ui = None
+    say = lambda *a, **k: None  # noqa: E731
+    if console:
+        from bgremover.console import ConsoleUI
+
+        ui, say = ConsoleUI(), print
+        say("Downloading models (one time, about 1.1 GB). Keep this window open.")
+        say(f"Folder: {models_dir}")
     notify.notify(notify.TITLE, "جارٍ تحميل النموذج (حوالي 1 جيجا)… قد يستغرق عدة دقائق")
+    code = 0
     try:
-        modelprep.ensure_models(models_dir)
+        modelprep.ensure_models(models_dir, ui=ui)
     except modelprep.DownloadBusy:
+        say("\nAnother window is already downloading the models. You can close this one.")
         notify.notify(notify.TITLE, "تحميل النموذج شغّال بالفعل. انتظر إشعار الانتهاء")
-        return 0
     except Exception as exc:  # noqa: BLE001 - tell the user, the rest of the app still works
         log.exception("model download failed")
+        say(f"\nFAILED: {_english_reason(exc)}\n  details: {exc}")
+        say("Run BgRemover.cmd again (or pick a level from the menu) to continue where it stopped.")
         notify.notify(
             notify.TITLE,
             f"تعذّر تحميل النموذج: {_arabic_reason(exc)}. "
             "يكمل التحميل من حيث توقف عند اختيار «أشخاص / منتجات» من القائمة",
         )
-        return 1
-    log.info("model downloaded to %s", models_dir)
-    notify.notify(notify.TITLE, "تم تحميل النموذج. كل المستويات جاهزة")
-    return 0
+        code = 1
+    else:
+        log.info("model downloaded to %s", models_dir)
+        say("\nAll done. Every level is ready. You can close this window.")
+        notify.notify(notify.TITLE, "تم تحميل النموذج. كل المستويات جاهزة")
+    if pause:
+        try:
+            input("\nPress Enter to close this window...")
+        except EOFError:
+            pass
+    return code
 
 
 def _shell(install: bool) -> int:
@@ -223,7 +295,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.install or args.uninstall:
         return _shell(args.install)
     if args.download_models:
-        return _download_models(models_dir())
+        return _download_models(models_dir(), console=args.console, pause=args.pause)
+    if args.setup:
+        return _self_install(console=True)
     if not args.paths:
         if paths.launcher() is not None:
             return _self_install()  # the packaged app was double-clicked
@@ -285,8 +359,11 @@ def main(argv: list[str] | None = None) -> int:
     if report.ran:
         notify.notify(*notify.summary(report))
     if any(reason.startswith("model file missing") for _, reason in report.failed):
-        if paths.launcher() is not None:
+        if paths.console_launcher() is not None:  # portable: show a progress window
+            _spawn_console([str(p) for p in paths.console_launcher()] + ["--download-models", "--console", "--pause"])
+        elif paths.launcher() is not None:
             _spawn([str(p) for p in paths.launcher()] + ["--download-models"])  # resumes if interrupted
+        if paths.launcher() is not None:
             notify.notify(
                 notify.TITLE,
                 "النموذج الكبير غير موجود بعد، بدأ تحميله الآن. انتظر إشعار الانتهاء ثم أعد المحاولة",

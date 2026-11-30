@@ -24,7 +24,7 @@ def packaged(tmp_path, monkeypatch):
     monkeypatch.setattr(cli.notify, "notify", lambda title, message: toasts.append(message))
     downloads.clear()
     spawned.clear()
-    monkeypatch.setattr(modelprep, "ensure_models", lambda models_dir: downloads.append(models_dir) or [])
+    monkeypatch.setattr(modelprep, "ensure_models", lambda models_dir, ui=None: downloads.append(models_dir) or [])
     monkeypatch.setattr(cli, "_spawn", lambda cmd: spawned.append(cmd))
     return src, target, calls, toasts
 
@@ -126,7 +126,7 @@ def test_failed_download_is_reported_in_arabic(packaged, monkeypatch):
 
     src, target, calls, toasts = packaged
 
-    def offline(models_dir):
+    def offline(models_dir, ui=None):
         raise urllib.error.URLError("[WinError 10060] timed out")
 
     monkeypatch.setattr(modelprep, "ensure_models", offline)
@@ -138,7 +138,7 @@ def test_failed_download_is_reported_in_arabic(packaged, monkeypatch):
 def test_busy_download_is_explained(packaged, monkeypatch):
     src, target, calls, toasts = packaged
 
-    def busy(models_dir):
+    def busy(models_dir, ui=None):
         raise modelprep.DownloadBusy("busy")
 
     monkeypatch.setattr(modelprep, "ensure_models", busy)

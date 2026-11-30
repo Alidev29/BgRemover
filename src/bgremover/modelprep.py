@@ -67,6 +67,33 @@ RETRY_DELAY = 5.0  # seconds, multiplied by the attempt number
 SPACE_NEEDED = {True: 2600 * 2**20, False: 250 * 2**20}  # by Download.convert
 
 
+class DownloadUI:
+    """Receives download progress; the base class ignores everything (toast-only mode)."""
+
+    def start_model(self, index: int, count: int, name: str) -> None: ...
+
+    def progress(self, done: int, total: int) -> None: ...
+
+    def retry(self, reason: str, attempt: int, attempts: int, delay: float) -> None: ...
+
+    def resume(self, offset: int) -> None: ...
+
+    def step(self, text: str) -> None: ...
+
+
+def _short_reason(exc: BaseException) -> str:
+    """One English line for the progress window."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"server error {exc.code}"
+    if isinstance(exc, urllib.error.URLError):
+        return f"connection problem ({exc.reason})"
+    if isinstance(exc, http.client.IncompleteRead):
+        return "connection dropped"
+    if isinstance(exc, TimeoutError):
+        return "connection timed out"
+    return f"connection problem ({exc})"
+
+
 class DownloadBusy(RuntimeError):
     """Another BgRemover process is already downloading the models."""
 
@@ -249,7 +276,7 @@ def _convert(src: Path, dst: Path, fp16_weights: bool, min_size: int, tmp: Path)
     return replaced
 
 
-def _fetch(url: str, path: Path) -> None:
+def _fetch(url: str, path: Path, ui: DownloadUI) -> None:
     """Download url into path, resuming a partial file and retrying when the connection drops."""
     for attempt in range(RETRIES):
         have = path.stat().st_size if path.exists() else 0
@@ -258,11 +285,16 @@ def _fetch(url: str, path: Path) -> None:
             with urllib.request.urlopen(request, timeout=60) as response:
                 resumed = have and response.status == 206  # the server may ignore Range
                 expected = int(response.headers.get("Content-Length", -1))
+                start = have if resumed else 0
+                if resumed:
+                    ui.resume(have)
+                total = start + expected if expected >= 0 else 0
                 received = 0
                 with open(path, "ab" if resumed else "wb") as f:
                     while chunk := response.read(1 << 20):
                         f.write(chunk)
                         received += len(chunk)
+                        ui.progress(start + received, total)
                 # a dropped connection can look like a normal end of data: compare sizes
                 if expected >= 0 and received < expected:
                     raise http.client.IncompleteRead(b"", expected - received)
@@ -272,10 +304,14 @@ def _fetch(url: str, path: Path) -> None:
                 return
             if attempt == RETRIES - 1:
                 raise
-        except (OSError, http.client.HTTPException):  # dropped connection, timeout, ...
+            reason = _short_reason(exc)
+        except (OSError, http.client.HTTPException) as exc:  # dropped connection, timeout, ...
             if attempt == RETRIES - 1:
                 raise
-        time.sleep(RETRY_DELAY * (attempt + 1))
+            reason = _short_reason(exc)
+        delay = RETRY_DELAY * (attempt + 1)
+        ui.retry(reason, attempt + 1, RETRIES, delay)
+        time.sleep(delay)
 
 
 def _sha256_of(path: Path) -> str:
@@ -293,6 +329,7 @@ def download_and_prepare(
     out_name: str = OUTPUT_NAME,
     min_size: int = 1024,
     convert_model: bool = True,
+    ui: DownloadUI | None = None,
 ) -> Path:
     """Download a model, check the SHA-256 of the file on disk, then convert it (or keep it).
 
@@ -302,12 +339,15 @@ def download_and_prepare(
     models_dir = Path(models_dir)
     models_dir.mkdir(parents=True, exist_ok=True)
     download = models_dir / (Path(urlparse(url).path).name + ".download")
-    _fetch(url, download)
+    ui = ui or DownloadUI()
+    _fetch(url, download, ui)
+    ui.step("verifying")
     if _sha256_of(download) != sha256:
         download.unlink(missing_ok=True)
         raise ValueError("checksum mismatch: the downloaded model is damaged, try again")
     out = models_dir / out_name
     if convert_model:
+        ui.step("converting")
         convert(download, out, fp16_weights=True, min_size=min_size)
         download.unlink(missing_ok=True)
     else:
@@ -323,7 +363,7 @@ def _remove_stale_temporaries(models_dir: Path) -> None:
         f.unlink(missing_ok=True)
 
 
-def ensure_models(models_dir: Path) -> list[str]:
+def ensure_models(models_dir: Path, ui: DownloadUI | None = None) -> list[str]:
     """Download whatever model is missing in models_dir; returns the names downloaded.
 
     Only one process at a time: a second one raises DownloadBusy instead of writing the same files.
@@ -345,9 +385,13 @@ def ensure_models(models_dir: Path) -> list[str]:
                 f"المساحة غير كافية على القرص: يحتاج حوالي {needed / 2**30:.1f} جيجا فاضية "
                 f"(المتوفر {free / 2**30:.1f} جيجا)"
             )
+        ui = ui or DownloadUI()
         done = []
-        for name, d in missing:
-            download_and_prepare(models_dir, url=d.url, sha256=d.sha256, out_name=name, convert_model=d.convert)
+        for index, (name, d) in enumerate(missing, start=1):
+            ui.start_model(index, len(missing), name)
+            download_and_prepare(
+                models_dir, url=d.url, sha256=d.sha256, out_name=name, convert_model=d.convert, ui=ui
+            )
             done.append(name)
         return done
     finally:

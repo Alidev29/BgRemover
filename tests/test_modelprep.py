@@ -117,6 +117,6 @@ def test_ensure_models_downloads_only_missing(tmp_path, monkeypatch):
     models.mkdir()
     (models / MODEL_FILES["isnet-general"]).write_bytes(b"present")
     calls = []
-    monkeypatch.setattr(modelprep, "download_and_prepare", lambda d, url, sha256, out_name, convert_model: calls.append(out_name))
+    monkeypatch.setattr(modelprep, "download_and_prepare", lambda d, url, sha256, out_name, convert_model, ui=None: calls.append(out_name))
     assert modelprep.ensure_models(models) == [MODEL_FILES["birefnet-general"]]
     assert calls == [MODEL_FILES["birefnet-general"]]

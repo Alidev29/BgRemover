@@ -21,6 +21,14 @@ def launcher() -> list[Path] | None:
     return None
 
 
+def console_launcher() -> list[Path] | None:
+    """Like launcher(), but with a visible console window (portable package only)."""
+    if PORTABLE_SCRIPT is not None:
+        root = Path(PORTABLE_SCRIPT).parent.parent
+        return [root / "python" / "python.exe", Path(PORTABLE_SCRIPT)]
+    return None
+
+
 def package_root() -> Path:
     """Folder of the installed/unzipped package (exe or python/ + app/ + models/)."""
     if PORTABLE_SCRIPT is not None:

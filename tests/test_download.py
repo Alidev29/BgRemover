@@ -85,7 +85,7 @@ def test_checksum_is_computed_on_the_file_on_disk(tmp_path, server):
 def _stub_downloads(monkeypatch, calls):
     monkeypatch.setattr(
         modelprep, "download_and_prepare",
-        lambda d, url, sha256, out_name, convert_model: calls.append(out_name),
+        lambda d, url, sha256, out_name, convert_model, ui=None: calls.append(out_name),
     )
 
 
@@ -121,3 +121,50 @@ def test_not_enough_disk_space_is_reported_in_arabic(tmp_path, monkeypatch):
     with pytest.raises(modelprep.NotEnoughSpace, match="المساحة"):
         modelprep.ensure_models(tmp_path)
     assert calls == []
+
+
+class Recorder(modelprep.DownloadUI):
+    def __init__(self):
+        self.events = []
+
+    def start_model(self, index, count, name):
+        self.events.append(("start", index, count, name))
+
+    def progress(self, done, total):
+        self.events.append(("progress", done, total))
+
+    def retry(self, reason, attempt, attempts, delay):
+        self.events.append(("retry", attempt, attempts))
+
+    def resume(self, offset):
+        self.events.append(("resume", offset))
+
+    def step(self, text):
+        self.events.append(("step", text))
+
+
+def test_progress_retry_and_resume_are_reported(tmp_path, server):
+    server["drop_next"] = True
+    ui = Recorder()
+    modelprep.download_and_prepare(
+        tmp_path, url=server["url"], sha256=SHA, out_name="m.onnx", convert_model=False, ui=ui
+    )
+    kinds = [e[0] for e in ui.events]
+    assert ("retry", 1, modelprep.RETRIES) in ui.events
+    assert ("resume", len(DATA) // 2) in ui.events
+    assert [e for e in ui.events if e[0] == "progress"][-1] == ("progress", len(DATA), len(DATA))
+    assert ("step", "verifying") in ui.events
+    assert kinds.index("retry") < kinds.index("resume")
+
+
+def test_ensure_models_announces_each_model(tmp_path, monkeypatch):
+    from bgremover.modes import MODEL_FILES
+
+    seen = []
+    monkeypatch.setattr(modelprep, "download_and_prepare", lambda d, **kw: seen.append(kw["ui"]))
+    ui = Recorder()
+    modelprep.ensure_models(tmp_path, ui=ui)
+    names = list(modelprep.DOWNLOADS)
+    assert [e for e in ui.events if e[0] == "start"] == [("start", 1, 2, names[0]), ("start", 2, 2, names[1])]
+    assert seen == [ui, ui]
+    assert names[0] == MODEL_FILES["isnet-general"]

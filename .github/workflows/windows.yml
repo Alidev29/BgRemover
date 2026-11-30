@@ -85,6 +85,8 @@ jobs:
 
       - name: Do what the user does (unzip, double-click; models download on first install)
         shell: pwsh
+        env:
+          BGREMOVER_NO_PAUSE: "1"  # BgRemover.cmd would otherwise wait for a key at the end
         run: |
           New-Item -ItemType Directory -Force dl | Out-Null
           Expand-Archive dist-portable\BgRemover-portable.zip -DestinationPath dl\BgRemover
