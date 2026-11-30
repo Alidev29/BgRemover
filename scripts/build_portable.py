@@ -164,6 +164,7 @@ def build(out: Path) -> Path:
     (pkg / "BgRemover.cmd").write_bytes(LAUNCHER_CMD.encode("ascii"))
     (pkg / "python" / "python311._pth").write_bytes(PTH_FILE.encode("ascii"))
     shutil.copy2(ROOT / "packaging" / "README-ar.txt", pkg / "README-ar.txt")
+    shutil.copy2(ROOT / "LICENSE", pkg / "LICENSE.txt")
     check_dlls(pkg)
     return pkg
 

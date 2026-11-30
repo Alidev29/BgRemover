@@ -7,6 +7,7 @@ name = "bgremover"
 version = "0.1.0"
 description = "Right-click background removal for Windows, fully offline"
 requires-python = ">=3.11"
+license = { text = "MIT" }
 dependencies = [
   "numpy>=1.26",
   "pillow>=10.4",

@@ -89,6 +89,8 @@
 - يحوّل البرنامج BiRefNet على جهازك لنسخة تستهلك نصف الذاكرة، بنفس النتيجة (الفرق أقل من 0.002).
 - **كلا الترخيصين يسمح بالاستخدام التجاري للصور الناتجة.**
 
+**ترخيص البرنامج نفسه:** [MIT](LICENSE). تقدر تستخدمه وتعدّل عليه وتوزّعه، حتى تجاريًا، بشرط ذكر صاحب الحقوق.
+
 ---
 
 <a name="english"></a>
@@ -123,3 +125,7 @@ python scripts/build_portable.py --out dist   # the Windows zip, built from any 
 - **Code:** `src/bgremover/`. The entry point is `cli.py`. `pipeline.py` holds the levels, and `modelprep.py` handles model download and conversion.
 - **Windows CI:** `.github/workflows/windows.yml` runs the tests and the full user flow on Windows: unzip, install, download, process, and update over a running copy.
 - **Releases:** publishing a release runs `.github/workflows/release.yml`, which builds `BgRemover-portable.zip` and attaches it to the release.
+
+### License
+
+[MIT](LICENSE) for this code. The models keep their own licences: BiRefNet is MIT, and IS-Net is Apache-2.0.
