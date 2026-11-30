@@ -215,3 +215,17 @@ def test_update_keeps_an_interrupted_download_so_it_resumes(packaged):
     (target / "models" / "BiRefNet-general-epoch_244.onnx.download").write_bytes(b"half")
     assert cli.main([]) == 0
     assert (target / "models" / "BiRefNet-general-epoch_244.onnx.download").read_bytes() == b"half"
+
+
+def test_powershell_query_for_processes_in_the_install_folder():
+    query = cli._process_query(Path(r"C:\Users\x\AppData\Local\Programs\BgRemover"))
+    assert query == (
+        "Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("
+        r"'C:\Users\x\AppData\Local\Programs\BgRemover" "\\', "
+        "[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Id }"
+    )
+    assert query.count("{") == query.count("}")
+
+
+def test_powershell_query_escapes_quotes_in_folder_names():
+    assert r"'C:\Users\O''Neil\BgRemover\'" in cli._process_query(Path(r"C:\Users\O'Neil\BgRemover"))

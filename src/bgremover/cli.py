@@ -106,15 +106,20 @@ def _rename(a: Path, b: Path) -> None:
     a.rename(b)
 
 
+def _process_query(folder: Path) -> str:
+    """PowerShell that prints the PIDs of processes whose program file is inside folder."""
+    quoted = str(folder).replace("'", "''")  # PowerShell escapes ' by doubling it
+    return (
+        "Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("
+        f"'{quoted}\\', [StringComparison]::OrdinalIgnoreCase) }} | ForEach-Object {{ $_.Id }}"
+    )
+
+
 def _processes_running_from(folder: Path) -> list[int]:
     """PIDs of programs started from inside folder (an older BgRemover still running)."""
     if sys.platform != "win32":
         return []
-    quoted = str(folder).replace("'", "''")
-    script = (
-        f"Get-Process | Where-Object {{ $_.Path -and $_.Path.StartsWith('{quoted}\\', "
-        "[StringComparison]::OrdinalIgnoreCase) }} | ForEach-Object { $_.Id }"
-    )
+    script = _process_query(folder)
     result = subprocess.run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
         capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
