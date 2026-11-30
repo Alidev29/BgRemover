@@ -9,9 +9,10 @@ T_LO = 12.0  # RGB distance at or below which a pixel is background
 T_HI = 40.0  # RGB distance above which a pixel is solid foreground
 UNIFORM_P95 = 20.0
 QR_MARGIN = 0.15  # quiet zone kept around a detected QR, as a fraction of its side
-# A QR covering at least this share of the picture IS the picture: the user wants its white
-# removed (it will go on their own light design), so it is not protected.
-QR_ONLY_AREA = 0.35
+# A picture that holds nothing but QR codes (no text or design outside a small band around
+# them) IS the code: the user wants its white removed, so it is not protected.
+QR_ONLY_BAND = 0.05  # band around each code, as a fraction of its side
+QR_ONLY_OUTSIDE = 0.01  # max share of the foreground allowed outside that band
 
 
 @dataclass
@@ -76,34 +77,49 @@ def color_key(rgb: np.ndarray, bg: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _find_qr_quads(rgb: np.ndarray) -> list[np.ndarray]:
+    """Corners of the QR codes that actually decode (a logo with three framed squares can look
+    like a QR to the detector, but it doesn't decode, and it shouldn't get a white box)."""
     detector = cv2.QRCodeDetector()
-    found, points = detector.detectMulti(rgb)
+    found, texts, points, _ = detector.detectAndDecodeMulti(rgb)
     if found and points is not None:
-        return [np.asarray(q, np.float32).reshape(4, 2) for q in points]
-    # detectMulti misses some codes that the single-code detector finds (seen on a menu design)
-    found, points = detector.detect(rgb)
-    if found and points is not None:
+        quads = [np.asarray(q, np.float32).reshape(4, 2) for t, q in zip(texts, points) if t]
+        if quads:
+            return quads
+    # detectAndDecodeMulti misses some codes that the single-code detector reads (seen on a menu)
+    text, points, _ = detector.detectAndDecode(rgb)
+    if text and points is not None:
         return [np.asarray(points, np.float32).reshape(4, 2)]
     return []
 
 
+def _grown(quads: list[np.ndarray], factor: float, shape: tuple[int, int]) -> np.ndarray:
+    """Mask of the quads, each grown about its centre by `factor` of its side on every side."""
+    h, w = shape
+    mask = np.zeros((h, w), np.uint8)
+    for quad in quads:
+        centre = quad.mean(axis=0)
+        grown = centre + (quad - centre) * (1 + 2 * factor)
+        grown[:, 0] = np.clip(grown[:, 0], 0, w - 1)
+        grown[:, 1] = np.clip(grown[:, 1], 0, h - 1)
+        cv2.fillPoly(mask, [np.round(grown).astype(np.int32)], 1)
+    return mask.astype(bool)
+
+
 def protect_qr(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Keep QR codes that are part of a bigger design (plus a quiet zone) fully opaque, so they
-    still scan wherever the design is placed. A picture that is only a QR is left alone.
+    still scan wherever the design is placed. A picture that is only QR codes is left alone.
 
     Returns (alpha, protected_mask bool (H,W)).
     """
-    h, w = alpha.shape
-    protected = np.zeros((h, w), np.uint8)
-    for quad in _find_qr_quads(rgb):
-        if cv2.contourArea(quad) >= QR_ONLY_AREA * h * w:
-            continue
-        centre = quad.mean(axis=0)
-        grown = centre + (quad - centre) * (1 + 2 * QR_MARGIN)
-        grown[:, 0] = np.clip(grown[:, 0], 0, w - 1)
-        grown[:, 1] = np.clip(grown[:, 1], 0, h - 1)
-        cv2.fillPoly(protected, [np.round(grown).astype(np.int32)], 1)
-    mask = protected.astype(bool)
+    quads = _find_qr_quads(rgb)
+    nothing = np.zeros(alpha.shape, bool)
+    if not quads:
+        return alpha.copy(), nothing
+    foreground = alpha > 0.5
+    outside = foreground & ~_grown(quads, QR_ONLY_BAND, alpha.shape)
+    if outside.sum() <= QR_ONLY_OUTSIDE * max(foreground.sum(), 1):
+        return alpha.copy(), nothing  # only QR codes in the picture: remove their white too
+    mask = _grown(quads, QR_MARGIN, alpha.shape)
     out = alpha.copy()
     out[mask] = 1.0
     return out, mask

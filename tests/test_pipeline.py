@@ -72,7 +72,10 @@ def test_opaque_region_rgb_unchanged_in_max():
 def test_logo_qr_area_keeps_original_rgb():
     import qrcode
 
+    import cv2
+
     flyer = np.full((1400, 1000, 3), 255, np.uint8)
+    cv2.putText(flyer, "MENU", (220, 300), cv2.FONT_HERSHEY_SIMPLEX, 6, (20, 40, 160), 20, cv2.LINE_AA)
     qr = np.array(qrcode.make("https://example.com/qr").convert("RGB").resize((420, 420)))
     flyer[800:1220, 290:710] = qr
     res = remove_background(LoadedImage(flyer, None, None), Mode.LOGO, FakeFactory())

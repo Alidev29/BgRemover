@@ -107,6 +107,49 @@ def test_image_that_is_only_a_qr_loses_its_white_background():
     assert diff.max() <= 12 and diff.mean() < 0.5
 
 
+def test_qr_only_with_a_wide_margin_loses_its_white_background():
+    qr = qrcode.QRCode(border=8, box_size=1)
+    qr.add_data("https://ex.com")
+    img = cv2.resize(np.array(qr.make_image().convert("RGB")), (1000, 1000), interpolation=cv2.INTER_NEAREST)
+    a, _ = color_key(img, border_stats(img).color)
+    a2, protected = protect_qr(img, a)
+    assert not protected.any() and (a2 == 0).mean() > 0.5
+
+
+def test_two_qr_codes_alone_lose_their_white_background():
+    one = cv2.resize(_qr_image(), (450, 450), interpolation=cv2.INTER_NEAREST)
+    img = np.full((500, 1000, 3), 255, np.uint8)
+    img[25:475, 25:475] = one
+    img[25:475, 525:975] = one
+    a, _ = color_key(img, border_stats(img).color)
+    _, protected = protect_qr(img, a)
+    assert not protected.any()
+
+
+def test_scan_me_sticker_keeps_its_qr_protected():
+    # QR plus a line of text: the QR is most of the picture, but it is part of a design
+    img = np.full((1100, 900, 3), 255, np.uint8)
+    img[40:880, 30:870] = cv2.resize(_qr_image(), (840, 840), interpolation=cv2.INTER_NEAREST)
+    cv2.putText(img, "SCAN ME", (190, 1030), cv2.FONT_HERSHEY_SIMPLEX, 3.5, (0, 0, 0), 12, cv2.LINE_AA)
+    a, fg = color_key(img, border_stats(img).color)
+    a, protected = protect_qr(img, a)
+    assert protected.any()
+    fg = np.where(protected[..., None], img, fg)
+    text, *_ = cv2.QRCodeDetector().detectAndDecode(_on(0, fg, a))
+    assert text == PAYLOAD
+
+
+def test_logo_with_three_framed_squares_is_not_mistaken_for_a_qr():
+    img = np.full((1000, 1000, 3), 255, np.uint8)
+    for x, y in ((350, 350), (550, 350), (350, 550)):  # finder-pattern look-alikes
+        cv2.rectangle(img, (x, y), (x + 100, y + 100), (0, 0, 0), -1)
+        cv2.rectangle(img, (x + 15, y + 15), (x + 85, y + 85), (255, 255, 255), -1)
+        cv2.rectangle(img, (x + 30, y + 30), (x + 70, y + 70), (0, 0, 0), -1)
+    a, _ = color_key(img, border_stats(img).color)
+    _, protected = protect_qr(img, a)
+    assert not protected.any()
+
+
 def test_no_qr_leaves_alpha_unchanged():
     img = _white_with_black_logo()
     a, _ = color_key(img, border_stats(img).color)
