@@ -73,7 +73,7 @@ LAUNCHER_CMD = (
 
 # A ._pth file next to python311.dll makes this Python ignore PYTHONHOME/PYTHONPATH and the
 # registry (another Python installed on the PC can't break it) and sets sys.path explicitly.
-PTH_FILE = "python311.zip\r\n.\r\nLib\r\nDLLs\r\n..\\app\r\nimport site\r\n"
+PTH_FILE = "python311.zip\r\n.\r\nLib\r\nDLLs\r\n..\\app\r\n"  # no "import site": user site-packages stay out
 
 
 def fetch_python(dest: Path, cache: Path) -> None:
