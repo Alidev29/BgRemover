@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from bgremover import cli
+from bgremover import cli, modelprep
 
 
 @pytest.fixture
@@ -22,7 +22,12 @@ def packaged(tmp_path, monkeypatch):
     calls, toasts = [], []
     monkeypatch.setattr(cli.shellmenu, "install", lambda exe: calls.append(exe))
     monkeypatch.setattr(cli.notify, "notify", lambda title, message: toasts.append(message))
+    downloads.clear()
+    monkeypatch.setattr(modelprep, "ensure_models", lambda models_dir: downloads.append(models_dir) or [])
     return src, target, calls, toasts
+
+
+downloads = []  # model downloads requested by the installer (never real network in tests)
 
 
 def test_double_click_copies_itself_and_registers_menu(packaged):
@@ -78,17 +83,43 @@ def test_double_click_picks_up_model_zip_next_to_folder(packaged):
 
     src, target, _, toasts = packaged
     big = MODEL_FILES["birefnet-general"]
+    (src / "models" / MODEL_FILES["isnet-general"]).write_bytes(b"small")  # offline package with both
     _model_zip(src.parent / MODEL_ZIP_NAME, big)  # e.g. both files in Downloads
     assert cli.main([]) == 0
     assert (target / "models" / big).read_bytes() == b"big model"
     assert not any("النموذج" in m for m in toasts)
 
 
-def test_double_click_without_model_zip_warns_but_installs(packaged):
+def test_double_click_without_model_zip_downloads_model(packaged):
     src, target, calls, toasts = packaged
     assert cli.main([]) == 0
-    assert calls  # menu installed anyway: fast and logo levels still work
-    assert any("BgRemover-model.zip" in m for m in toasts)
+    assert calls  # menu is installed first, so fast and logo work during the download
+    assert downloads == [target / "models"]
+    assert any(m.startswith("جارٍ تحميل النموذج") for m in toasts)
+    assert any(m.startswith("تم تحميل النموذج") for m in toasts)
+
+
+def test_failed_download_is_reported_but_install_succeeds(packaged, monkeypatch):
+    src, target, calls, toasts = packaged
+
+    def offline(models_dir):
+        raise OSError("no internet")
+
+    monkeypatch.setattr(modelprep, "ensure_models", offline)
+    assert cli.main([]) == 0
+    assert calls
+    assert any("تعذّر تحميل النموذج" in m and "no internet" in m for m in toasts)
+
+
+def test_model_zip_means_no_download(packaged):
+    from bgremover.modes import MODEL_FILES
+    from bgremover.paths import MODEL_ZIP_NAME
+
+    src, target, _, _ = packaged
+    (src / "models" / MODEL_FILES["isnet-general"]).write_bytes(b"small")
+    _model_zip(src.parent / MODEL_ZIP_NAME, MODEL_FILES["birefnet-general"])
+    assert cli.main([]) == 0
+    assert downloads == []  # both models present: nothing to download
 
 
 def test_model_zip_only_extracts_models_folder(packaged):

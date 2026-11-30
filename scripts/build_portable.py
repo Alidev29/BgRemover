@@ -1,16 +1,15 @@
 """Assemble the portable Windows package without needing Windows or PyInstaller.
 
-    python scripts/build_portable.py --out DIR [--skip-models]
+    python scripts/build_portable.py --out DIR [--model-zip]
 
-Result: DIR/BgRemover/ containing
+Result: DIR/BgRemover/ and DIR/BgRemover-portable.zip (~110 MB) containing
     python/        Windows CPython 3.11 (from the official NuGet package)
     app/           bgremover + its Windows wheels, and run.py (the entry point)
-    models/        the fast model (IS-Net)
+    models/        empty: the installer downloads the models once (see bgremover.modelprep)
     BgRemover.cmd  double-click to install; drop images on it to process them
     README-ar.txt
-and two downloads, each under the 500 MB file limit:
-    DIR/BgRemover-portable.zip  the folder above
-    DIR/BgRemover-model.zip     models/<BiRefNet>, picked up automatically by the installer
+--model-zip also writes DIR/BgRemover-model.zip (models/<BiRefNet>) for offline installs:
+the installer picks it up when it sits next to the unzipped folder.
 """
 
 import argparse
@@ -33,14 +32,14 @@ WINDOWS_REQUIREMENTS = [
     "opencv-python-headless>=4.10",
     "filelock>=3.15",
     "onnxruntime>=1.32",  # not -directml: it lacks the DeformConv kernel
+    "onnx>=1.16",  # converts the downloaded BiRefNet on the user's PC
     "windows-toasts>=1.3",
 ]
 sys.path.insert(0, str(ROOT / "src"))
 from bgremover.modes import MODEL_FILES  # noqa: E402
 from bgremover.paths import MODEL_ZIP_NAME  # noqa: E402
 
-SMALL_MODEL = MODEL_FILES["isnet-general"]  # inside the program zip
-BIG_MODEL = MODEL_FILES["birefnet-general"]  # its own zip
+BIG_MODEL = MODEL_FILES["birefnet-general"]  # optional offline zip (--model-zip)
 
 # Parts of the standard library the app never uses (keeps the download smaller).
 STDLIB_TRIM = ["test", "idlelib", "tkinter", "turtledemo", "ensurepip", "lib2to3", "pydoc_data"]
@@ -97,7 +96,7 @@ def install_app(app: Path) -> None:
     (app / "run.py").write_text(RUN_PY, encoding="utf-8")
 
 
-def build(out: Path, skip_models: bool) -> Path:
+def build(out: Path) -> Path:
     pkg = out / "BgRemover"
     if pkg.exists():
         shutil.rmtree(pkg)
@@ -105,11 +104,6 @@ def build(out: Path, skip_models: bool) -> Path:
     fetch_python(pkg / "python", out)
     install_app(pkg / "app")
     (pkg / "models").mkdir()
-    if not skip_models:
-        src = ROOT / "models" / SMALL_MODEL
-        if not src.exists():
-            raise SystemExit(f"missing {src}: run scripts/fetch_models.py first")
-        shutil.copy2(src, pkg / "models" / SMALL_MODEL)
     (pkg / "BgRemover.cmd").write_bytes(LAUNCHER_CMD.encode("ascii"))
     shutil.copy2(ROOT / "packaging" / "README-ar.txt", pkg / "README-ar.txt")
     return pkg
@@ -141,14 +135,14 @@ def make_zip(pkg: Path, zip_path: Path) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--skip-models", action="store_true")
+    ap.add_argument("--model-zip", action="store_true")
     ap.add_argument("--no-zip", action="store_true")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    pkg = build(args.out, args.skip_models)
+    pkg = build(args.out)
     if not args.no_zip:
         make_zip(pkg, args.out / "BgRemover-portable.zip")
-        if not args.skip_models:
+        if args.model_zip:
             make_model_zip(args.out / MODEL_ZIP_NAME)
     print(f"built {pkg}")
     return 0

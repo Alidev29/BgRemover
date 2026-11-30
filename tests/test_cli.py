@@ -74,3 +74,17 @@ def test_cli_import_does_not_load_heavy_libraries():
     code = "import sys, bgremover.cli; print('onnxruntime' in sys.modules, 'cv2' in sys.modules)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "False False"
+
+
+def test_missing_big_model_tells_user_how_to_get_it(env, monkeypatch):
+    tmp, _, toasts = env
+
+    def no_model():
+        def get(key):
+            raise FileNotFoundError("model file missing: C:/x/models/big.onnx")
+
+        return get
+
+    monkeypatch.setattr(cli, "default_factory", no_model)
+    assert cli.main(["--mode", "accurate", str(_img(tmp / "a.png"))]) == 1
+    assert any("النموذج" in m and "BgRemover" in m for _, m in toasts)

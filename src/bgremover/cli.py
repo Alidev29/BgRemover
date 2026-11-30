@@ -57,16 +57,21 @@ def default_factory():
     return make()
 
 
-def _install_model_zip(src: Path, target: Path) -> bool:
-    """Extract models/* from BgRemover-model.zip found next to the unzipped folder.
+def _all_models_present(target: Path) -> bool:
+    from bgremover.modes import MODEL_FILES
 
-    Returns False when the big model is still missing afterwards.
+    return all((target / "models" / name).exists() for name in MODEL_FILES.values())
+
+
+def _install_model_zip(src: Path, target: Path) -> bool:
+    """Extract models/* from BgRemover-model.zip found next to the unzipped folder (offline
+    alternative to the download). Returns True when every model is present afterwards.
     """
     from bgremover.modes import MODEL_FILES
 
     big = target / "models" / MODEL_FILES["birefnet-general"]
     if big.exists():
-        return True
+        return _all_models_present(target)
     for folder in (src, src.parent, Path.home() / "Downloads"):
         archive = folder / MODEL_ZIP_NAME
         if not archive.is_file():
@@ -81,7 +86,7 @@ def _install_model_zip(src: Path, target: Path) -> bool:
                         shutil.copyfileobj(data, out)
         log.info("models extracted from %s", archive)
         break
-    return big.exists()
+    return _all_models_present(target)
 
 
 def _self_install() -> int:
@@ -93,21 +98,35 @@ def _self_install() -> int:
         if src.resolve() != target.resolve():
             notify.notify(notify.TITLE, "جارٍ التثبيت…")
             shutil.copytree(src, target, dirs_exist_ok=True)
-        has_big_model = _install_model_zip(src, target)
-        shellmenu.install(installed)
+        has_models = _install_model_zip(src, target)
+        shellmenu.install(installed)  # menu first: fast and logo work while the model downloads
     except OSError as exc:
         log.exception("self-install failed")
         notify.notify(notify.TITLE, f"تعذّر التثبيت: {exc}")
         return 1
     log.info("installed to %s", target)
     notify.notify(notify.TITLE, "تم التثبيت. اضغط بالزر الأيمن على أي صورة ← إزالة الخلفية")
-    if not has_big_model:
+    if not has_models:
+        _download_models(target / "models")
+    return 0
+
+
+def _download_models(models_dir: Path) -> None:
+    """One-time download of the models (fast one first, then BiRefNet, converted on the PC)."""
+    from bgremover import modelprep  # imports onnx: only needed here
+
+    notify.notify(notify.TITLE, "جارٍ تحميل النموذج (حوالي 1 جيجا)… قد يستغرق عدة دقائق")
+    try:
+        modelprep.ensure_models(models_dir)
+    except Exception as exc:  # noqa: BLE001 - tell the user, the rest of the app still works
+        log.exception("model download failed")
         notify.notify(
             notify.TITLE,
-            f"ملاحظة: ضع {MODEL_ZIP_NAME} بجانب المجلد واضغط BgRemover مرة ثانية "
-            "لتفعيل مستويي أشخاص/منتجات ودقة قصوى",
+            f"تعذّر تحميل النموذج: {exc}. تأكد من الإنترنت واضغط BgRemover مرة ثانية",
         )
-    return 0
+        return
+    log.info("model downloaded to %s", models_dir)
+    notify.notify(notify.TITLE, "تم تحميل النموذج. كل المستويات جاهزة")
 
 
 def _shell(install: bool) -> int:
@@ -198,4 +217,9 @@ def main(argv: list[str] | None = None) -> int:
     report.failed = rejected + report.failed
     if report.ran:
         notify.notify(*notify.summary(report))
+    if any(reason.startswith("model file missing") for _, reason in report.failed):
+        notify.notify(
+            notify.TITLE,
+            "النموذج الكبير غير موجود بعد. اضغط مرتين على BgRemover في مجلد البرنامج لتحميله",
+        )
     return 1 if report.failed else 0

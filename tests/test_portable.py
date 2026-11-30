@@ -59,6 +59,9 @@ def test_portable_double_click_installs_copy(portable, tmp_path, monkeypatch):
     calls, toasts = [], []
     monkeypatch.setattr(cli.shellmenu, "install", lambda launcher: calls.append(launcher))
     monkeypatch.setattr(cli.notify, "notify", lambda t, m: toasts.append(m))
+    from bgremover import modelprep
+
+    monkeypatch.setattr(modelprep, "ensure_models", lambda models_dir: [])  # no network in tests
     assert cli.main([]) == 0
     assert (target / "models" / "m.onnx").read_bytes() == b"model"
     assert calls == [[target / "python" / "pythonw.exe", target / "app" / "run.py"]]

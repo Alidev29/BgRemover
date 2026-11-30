@@ -21,7 +21,7 @@ a = Analysis(
     binaries=collect_dynamic_libs("onnxruntime"),
     datas=datas,
     hiddenimports=hiddenimports,
-    excludes=["tkinter", "matplotlib", "onnx", "pytest", "qrcode", "psutil"],
+    excludes=["tkinter", "matplotlib", "pytest", "qrcode", "psutil"],
 )
 pyz = PYZ(a.pure)
 exe = EXE(

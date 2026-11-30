@@ -76,29 +76,32 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Build the two downloads (program zip + model zip)
+      - name: Build the program zip (no models inside)
         run: |
-          python -m pip install onnx numpy pillow opencv-python-headless
-          python scripts/fetch_models.py
+          python -m pip install numpy pillow opencv-python-headless
           python scripts/build_portable.py --out dist-portable
           Get-ChildItem dist-portable -Filter *.zip | ForEach-Object { "{0}  {1:N0} MiB" -f $_.Name, ($_.Length / 1MB) }
-          Get-ChildItem dist-portable -Filter *.zip | ForEach-Object { if ($_.Length -ge 500MB) { throw "$($_.Name) is over 500 MiB" } }
 
-      - name: Do what the user does (unzip, keep model zip beside it, double-click)
+      - name: Do what the user does (unzip, double-click; models download on first install)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dl | Out-Null
           Expand-Archive dist-portable\BgRemover-portable.zip -DestinationPath dl\BgRemover
-          Copy-Item dist-portable\BgRemover-model.zip dl\
           $root = (Resolve-Path dl\BgRemover).Path
+          $t0 = Get-Date
           Start-Process cmd.exe -ArgumentList '/c',"`"$root\BgRemover.cmd`"" -Wait
           $installed = Join-Path $env:LOCALAPPDATA 'Programs\BgRemover'
-          $big = "$installed\models\BiRefNet-general-epoch_244-dc-w16.onnx"
+          $log = Join-Path $env:LOCALAPPDATA 'BgRemover\log.txt'
           $key = 'HKCU:\Software\Classes\SystemFileAssociations\.jpg\shell\BgRemover\shell\1accurate\command'
-          for ($i = 0; $i -lt 150 -and -not (Test-Path $key); $i++) { Start-Sleep 2 }
-          Get-Content (Join-Path $env:LOCALAPPDATA 'BgRemover\log.txt') -Encoding utf8
-          if (-not (Test-Path $key)) { throw "menu not installed" }
-          if (-not (Test-Path $big)) { throw "big model not extracted from BgRemover-model.zip" }
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $key); $i++) { Start-Sleep 2 }
+          if (-not (Test-Path $key)) { Get-Content $log -Encoding utf8; throw "menu not installed" }
+          Write-Host "menu installed after $([math]::Round(((Get-Date) - $t0).TotalSeconds))s"
+          # the same process then downloads both models and converts BiRefNet
+          for ($i = 0; $i -lt 180 -and -not (Select-String -Path $log -Pattern 'model downloaded to|model download failed' -Quiet); $i++) { Start-Sleep 5 }
+          Get-Content $log -Encoding utf8
+          if (-not (Select-String -Path $log -Pattern 'model downloaded to' -Quiet)) { throw "model download did not finish" }
+          Write-Host "models ready after $([math]::Round(((Get-Date) - $t0).TotalSeconds))s"
+          Get-ChildItem "$installed\models" | ForEach-Object { "{0}  {1:N0} MiB" -f $_.Name, ($_.Length / 1MB) }
           $cmd = (Get-ItemProperty $key).'(default)'
           Write-Host "menu command: $cmd"
           if ($cmd -notlike "*$installed\python\pythonw.exe*") { throw "menu points to the wrong place" }

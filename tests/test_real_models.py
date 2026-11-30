@@ -61,3 +61,29 @@ def test_converted_model_matches_original(key):
     a = OnnxSegmenter(original, ["CPUExecutionProvider"]).predict(img)
     b = OnnxSegmenter(models_dir() / MODEL_FILES[key], ["CPUExecutionProvider"]).predict(img)
     assert np.abs(a - b).max() < 2e-3
+
+
+def test_model_conversion_fits_in_laptop_memory(tmp_path):
+    """The installer converts BiRefNet on the user's 8 GB laptop: peak RAM must stay < 3 GB."""
+    import subprocess
+    import sys
+
+    original = models_dir() / ORIGINALS["birefnet-general"]
+    if not original.exists():
+        pytest.skip("original export not present")
+    out = tmp_path / "converted.onnx"
+    code = (
+        "import resource, sys\n"
+        "from bgremover.modelprep import convert\n"
+        f"convert(r'{original}', r'{out}', fp16_weights=True)\n"
+        "print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)\n"
+    )
+    peak_mb = int(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout)
+    assert peak_mb < 3000, f"conversion peaked at {peak_mb} MB"
+    reference = models_dir() / MODEL_FILES["birefnet-general"]
+    img = _natural_input()
+    from bgremover.segment import OnnxSegmenter
+
+    a = OnnxSegmenter(reference, ["CPUExecutionProvider"]).predict(img)
+    b = OnnxSegmenter(out, ["CPUExecutionProvider"]).predict(img)
+    assert np.abs(a - b).max() < 1e-4  # same model as the one already validated against the original
