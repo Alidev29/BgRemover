@@ -23,8 +23,13 @@ def packaged(tmp_path, monkeypatch):
     monkeypatch.setattr(cli.shellmenu, "install", lambda exe: calls.append(exe))
     monkeypatch.setattr(cli.notify, "notify", lambda title, message: toasts.append(message))
     downloads.clear()
+    spawned.clear()
     monkeypatch.setattr(modelprep, "ensure_models", lambda models_dir: downloads.append(models_dir) or [])
+    monkeypatch.setattr(cli, "_spawn", lambda cmd: spawned.append(cmd))
     return src, target, calls, toasts
+
+
+spawned = []  # background processes the installer started
 
 
 downloads = []  # model downloads requested by the installer (never real network in tests)
@@ -90,25 +95,69 @@ def test_double_click_picks_up_model_zip_next_to_folder(packaged):
     assert not any("النموذج" in m for m in toasts)
 
 
-def test_double_click_without_model_zip_downloads_model(packaged):
+def test_install_from_unzipped_folder_downloads_in_the_installed_copy(packaged):
     src, target, calls, toasts = packaged
     assert cli.main([]) == 0
     assert calls  # menu is installed first, so fast and logo work during the download
+    # the unzipped folder may be deleted right away: the installed copy does the download
+    assert spawned == [[str(target / "BgRemover.exe"), "--download-models"]]
+    assert downloads == []
+
+
+def test_double_click_inside_install_dir_downloads_directly(packaged, monkeypatch):
+    src, target, calls, toasts = packaged
+    target.parent.mkdir(parents=True)
+    src.rename(target)
+    monkeypatch.setattr(sys, "executable", str(target / "BgRemover.exe"))
+    assert cli.main([]) == 0
     assert downloads == [target / "models"]
     assert any(m.startswith("جارٍ تحميل النموذج") for m in toasts)
     assert any(m.startswith("تم تحميل النموذج") for m in toasts)
 
 
-def test_failed_download_is_reported_but_install_succeeds(packaged, monkeypatch):
+def test_download_models_flag(packaged):
+    src, target, calls, toasts = packaged
+    assert cli.main(["--download-models"]) == 0
+    assert downloads == [src / "models"]
+
+
+def test_failed_download_is_reported_in_arabic(packaged, monkeypatch):
+    import urllib.error
+
     src, target, calls, toasts = packaged
 
     def offline(models_dir):
-        raise OSError("no internet")
+        raise urllib.error.URLError("[WinError 10060] timed out")
 
     monkeypatch.setattr(modelprep, "ensure_models", offline)
+    assert cli.main(["--download-models"]) == 1
+    assert any("تعذّر تحميل النموذج" in m and "الإنترنت" in m for m in toasts)
+    assert not any("WinError" in m for m in toasts)
+
+
+def test_busy_download_is_explained(packaged, monkeypatch):
+    src, target, calls, toasts = packaged
+
+    def busy(models_dir):
+        raise modelprep.DownloadBusy("busy")
+
+    monkeypatch.setattr(modelprep, "ensure_models", busy)
+    assert cli.main(["--download-models"]) == 0
+    assert any("شغّال" in m for m in toasts)
+
+
+def test_update_replaces_old_files_but_keeps_downloaded_models(packaged):
+    from bgremover.modes import MODEL_FILES
+
+    src, target, calls, toasts = packaged
+    big = MODEL_FILES["birefnet-general"]
+    (target / "models").mkdir(parents=True)
+    (target / "models" / big).write_bytes(b"downloaded")
+    (target / "stale.txt").write_text("from the old version")
     assert cli.main([]) == 0
-    assert calls
-    assert any("تعذّر تحميل النموذج" in m and "no internet" in m for m in toasts)
+    assert not (target / "stale.txt").exists()
+    assert (target / "models" / big).read_bytes() == b"downloaded"
+    assert (target / "BgRemover.exe").read_bytes() == b"exe"
 
 
 def test_model_zip_means_no_download(packaged):
@@ -122,7 +171,7 @@ def test_model_zip_means_no_download(packaged):
     assert downloads == []  # both models present: nothing to download
 
 
-def test_model_zip_only_extracts_models_folder(packaged):
+def test_model_zip_only_extracts_known_model_names(packaged):
     import zipfile
 
     from bgremover.paths import MODEL_ZIP_NAME
@@ -131,5 +180,8 @@ def test_model_zip_only_extracts_models_folder(packaged):
     with zipfile.ZipFile(src.parent / MODEL_ZIP_NAME, "w") as z:
         z.writestr("../evil.txt", b"x")
         z.writestr("models/../../evil2.txt", b"x")
+        z.writestr("models/x:stream", b"x")
+        z.writestr("models/other.onnx", b"x")
     assert cli.main([]) == 0
     assert not (target.parent / "evil.txt").exists() and not (target.parent.parent / "evil2.txt").exists()
+    assert sorted(p.name for p in (target / "models").iterdir()) == ["m.onnx"]

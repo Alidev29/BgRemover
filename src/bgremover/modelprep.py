@@ -15,7 +15,11 @@ Usage: python scripts/fix_deformconv.py SRC.onnx DST.onnx [--fp16-weights]
 """
 
 import hashlib
+import http.client
 import re
+import shutil
+import time
+import urllib.error
 from dataclasses import dataclass
 import sys
 import tempfile
@@ -26,6 +30,8 @@ from urllib.parse import urlparse
 import numpy as np
 import onnx
 from onnx import TensorProto, external_data_helper, helper, numpy_helper, version_converter
+
+from filelock import FileLock, Timeout
 
 from bgremover.modes import MODEL_FILES
 
@@ -55,6 +61,20 @@ DOWNLOADS = {
         convert=True,
     ),
 }
+RETRIES = 5
+RETRY_DELAY = 5.0  # seconds, multiplied by the attempt number
+# Free disk space needed while preparing (download + temporary weights + result).
+SPACE_NEEDED = {True: 2600 * 2**20, False: 250 * 2**20}  # by Download.convert
+
+
+class DownloadBusy(RuntimeError):
+    """Another BgRemover process is already downloading the models."""
+
+
+class NotEnoughSpace(OSError):
+    """Not enough free disk space to prepare the models (message is in Arabic)."""
+
+
 _BIG = DOWNLOADS[MODEL_FILES["birefnet-general"]]
 ORIGINAL_URL, ORIGINAL_SHA256, OUTPUT_NAME = _BIG.url, _BIG.sha256, MODEL_FILES["birefnet-general"]
 
@@ -135,7 +155,8 @@ def _load_weightless(src: Path, tmp: Path):
 
 def convert(src: Path, dst: Path, fp16_weights: bool = False, min_size: int = 1024) -> int:
     dst = Path(dst)
-    with tempfile.TemporaryDirectory(dir=dst.parent, prefix=".convert-") as tmp:
+    # ignore_cleanup_errors: on Windows an antivirus can briefly hold the temporary file
+    with tempfile.TemporaryDirectory(dir=dst.parent, prefix=".convert-", ignore_cleanup_errors=True) as tmp:
         return _convert(Path(src), dst, fp16_weights, min_size, Path(tmp))
 
 
@@ -228,6 +249,43 @@ def _convert(src: Path, dst: Path, fp16_weights: bool, min_size: int, tmp: Path)
     return replaced
 
 
+def _fetch(url: str, path: Path) -> None:
+    """Download url into path, resuming a partial file and retrying when the connection drops."""
+    for attempt in range(RETRIES):
+        have = path.stat().st_size if path.exists() else 0
+        request = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                resumed = have and response.status == 206  # the server may ignore Range
+                expected = int(response.headers.get("Content-Length", -1))
+                received = 0
+                with open(path, "ab" if resumed else "wb") as f:
+                    while chunk := response.read(1 << 20):
+                        f.write(chunk)
+                        received += len(chunk)
+                # a dropped connection can look like a normal end of data: compare sizes
+                if expected >= 0 and received < expected:
+                    raise http.client.IncompleteRead(b"", expected - received)
+            return
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416:  # nothing left to send: the file is already complete
+                return
+            if attempt == RETRIES - 1:
+                raise
+        except (OSError, http.client.HTTPException):  # dropped connection, timeout, ...
+            if attempt == RETRIES - 1:
+                raise
+        time.sleep(RETRY_DELAY * (attempt + 1))
+
+
+def _sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def download_and_prepare(
     models_dir: Path,
     url: str = ORIGINAL_URL,
@@ -236,39 +294,64 @@ def download_and_prepare(
     min_size: int = 1024,
     convert_model: bool = True,
 ) -> Path:
-    """Download a model, check its SHA-256, and convert it (or keep it) as models_dir/out_name.
+    """Download a model, check the SHA-256 of the file on disk, then convert it (or keep it).
 
-    The download is always removed afterwards; only the final file is kept.
+    A partial download is kept between runs so the next try resumes; it is deleted when the
+    checksum fails (corrupt) or once the final model is written.
     """
     models_dir = Path(models_dir)
     models_dir.mkdir(parents=True, exist_ok=True)
     download = models_dir / (Path(urlparse(url).path).name + ".download")
-    digest = hashlib.sha256()
-    try:
-        with urllib.request.urlopen(url, timeout=60) as response, open(download, "wb") as f:
-            while chunk := response.read(1 << 20):
-                digest.update(chunk)
-                f.write(chunk)
-        if digest.hexdigest() != sha256:
-            raise ValueError("checksum mismatch: the downloaded model is damaged, try again")
-        out = models_dir / out_name
-        if convert_model:
-            convert(download, out, fp16_weights=True, min_size=min_size)
-        else:
-            download.replace(out)
-        return out
-    finally:
+    _fetch(url, download)
+    if _sha256_of(download) != sha256:
         download.unlink(missing_ok=True)
+        raise ValueError("checksum mismatch: the downloaded model is damaged, try again")
+    out = models_dir / out_name
+    if convert_model:
+        convert(download, out, fp16_weights=True, min_size=min_size)
+        download.unlink(missing_ok=True)
+    else:
+        download.replace(out)
+    return out
+
+
+def _remove_stale_temporaries(models_dir: Path) -> None:
+    """Leftovers of an interrupted run (partial downloads are kept: they resume)."""
+    for d in models_dir.glob(".convert-*"):
+        shutil.rmtree(d, ignore_errors=True)
+    for f in models_dir.glob("*.part"):
+        f.unlink(missing_ok=True)
 
 
 def ensure_models(models_dir: Path) -> list[str]:
-    """Download whatever model is missing in models_dir; returns the names downloaded."""
-    done = []
-    for name, d in DOWNLOADS.items():
-        if not (Path(models_dir) / name).exists():
+    """Download whatever model is missing in models_dir; returns the names downloaded.
+
+    Only one process at a time: a second one raises DownloadBusy instead of writing the same files.
+    """
+    models_dir = Path(models_dir)
+    models_dir.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(str(models_dir / ".download.lock"))
+    try:
+        lock.acquire(timeout=0)
+    except Timeout:
+        raise DownloadBusy("the models are already being downloaded") from None
+    try:
+        _remove_stale_temporaries(models_dir)
+        missing = [(name, d) for name, d in DOWNLOADS.items() if not (models_dir / name).exists()]
+        needed = sum(SPACE_NEEDED[d.convert] for _, d in missing)
+        free = shutil.disk_usage(models_dir).free
+        if missing and free < needed:
+            raise NotEnoughSpace(
+                f"المساحة غير كافية على القرص: يحتاج حوالي {needed / 2**30:.1f} جيجا فاضية "
+                f"(المتوفر {free / 2**30:.1f} جيجا)"
+            )
+        done = []
+        for name, d in missing:
             download_and_prepare(models_dir, url=d.url, sha256=d.sha256, out_name=name, convert_model=d.convert)
             done.append(name)
-    return done
+        return done
+    finally:
+        lock.release()
 
 
 def main(argv: list[str]) -> int:

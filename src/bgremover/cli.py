@@ -3,16 +3,17 @@
 import argparse
 import logging
 import shutil
+import subprocess
 import zipfile
 import sys
 import time
 from pathlib import Path
 
-from bgremover import notify, shellmenu
+from bgremover import notify, paths, shellmenu
 from bgremover.imageio import SUPPORTED_EXTS, load_image, output_path_for, save_rgba
 from bgremover.jobqueue import Job, WorkerReport, enqueue, run_worker
 from bgremover.modes import Mode
-from bgremover.paths import MODEL_ZIP_NAME, app_home, install_dir, launcher, log_path, package_root
+from bgremover.paths import MODEL_ZIP_NAME, app_home, install_dir, log_path, models_dir, package_root
 
 # pipeline/segment (onnxruntime, OpenCV) are imported lazily: Explorer starts one process per
 # selected file, and the ones that only wait for the worker must stay small.
@@ -47,6 +48,7 @@ def _parse(argv):
     g = p.add_mutually_exclusive_group()
     g.add_argument("--install", action="store_true")
     g.add_argument("--uninstall", action="store_true")
+    g.add_argument("--download-models", action="store_true")  # used by the installer/menu
     p.add_argument("paths", nargs="*")
     return p.parse_args(argv)
 
@@ -64,11 +66,12 @@ def _all_models_present(target: Path) -> bool:
 
 
 def _install_model_zip(src: Path, target: Path) -> bool:
-    """Extract models/* from BgRemover-model.zip found next to the unzipped folder (offline
-    alternative to the download). Returns True when every model is present afterwards.
+    """Extract the known model files from BgRemover-model.zip found next to the unzipped folder
+    (offline alternative to the download). Returns True when every model is present afterwards.
     """
     from bgremover.modes import MODEL_FILES
 
+    known = set(MODEL_FILES.values())
     big = target / "models" / MODEL_FILES["birefnet-general"]
     if big.exists():
         return _all_models_present(target)
@@ -79,63 +82,125 @@ def _install_model_zip(src: Path, target: Path) -> bool:
         (target / "models").mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(archive) as z:
             for info in z.infolist():
-                parts = Path(info.filename).parts
-                # only plain files directly inside models/ (no "..", no sub-folders)
-                if len(parts) == 2 and parts[0] == "models" and ".." not in parts and not info.is_dir():
-                    with z.open(info) as data, open(target / "models" / parts[1], "wb") as out:
-                        shutil.copyfileobj(data, out)
+                folder_name, _, name = info.filename.partition("/")
+                # only our own model names, exactly (no "..", no "D:" or "x:stream" tricks)
+                if folder_name != "models" or name not in known:
+                    continue
+                part = target / "models" / (name + ".part")
+                with z.open(info) as data, open(part, "wb") as out:
+                    shutil.copyfileobj(data, out)
+                part.replace(target / "models" / name)  # never leave a half-written model
         log.info("models extracted from %s", archive)
         break
     return _all_models_present(target)
 
 
+def _copy_package(src: Path, target: Path) -> None:
+    """Install a fresh copy (removes files of an older version) but keep downloaded models."""
+    from bgremover.modes import MODEL_FILES
+
+    staging = target.with_name(target.name + ".new")
+    old = target.with_name(target.name + ".old")
+    shutil.rmtree(staging, ignore_errors=True)
+    shutil.copytree(src, staging)
+    if target.exists():
+        (staging / "models").mkdir(exist_ok=True)
+        for name in MODEL_FILES.values():  # don't make the user download 1 GB again
+            kept = target / "models" / name
+            if kept.exists() and not (staging / "models" / name).exists():
+                shutil.move(str(kept), str(staging / "models" / name))
+        shutil.rmtree(old, ignore_errors=True)
+        target.rename(old)  # fails if files are in use; reported to the user
+    staging.rename(target)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def _spawn(cmd: list[str]) -> None:
+    """Start a detached background process (no window, survives this process exiting)."""
+    flags = 0
+    if sys.platform == "win32":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(cmd, creationflags=flags, close_fds=True)
+
+
 def _self_install() -> int:
-    """Double-clicked BgRemover.exe: copy the package to the install folder and add the menu."""
+    """Double-clicked BgRemover: copy the package to the install folder and add the menu."""
     src, target = package_root(), install_dir()
     # Same launcher, but pointing into the install folder instead of the unzipped one.
-    installed = [target / p.relative_to(src) for p in launcher()]
+    installed = [target / p.relative_to(src) for p in paths.launcher()]
+    from_unzipped = src.resolve() != target.resolve()
     try:
-        if src.resolve() != target.resolve():
+        if from_unzipped:
             notify.notify(notify.TITLE, "جارٍ التثبيت…")
-            shutil.copytree(src, target, dirs_exist_ok=True)
+            _copy_package(src, target)
         has_models = _install_model_zip(src, target)
         shellmenu.install(installed)  # menu first: fast and logo work while the model downloads
     except OSError as exc:
         log.exception("self-install failed")
-        notify.notify(notify.TITLE, f"تعذّر التثبيت: {exc}")
+        notify.notify(notify.TITLE, f"تعذّر التثبيت: {_arabic_reason(exc)}")
         return 1
     log.info("installed to %s", target)
     notify.notify(notify.TITLE, "تم التثبيت. اضغط بالزر الأيمن على أي صورة ← إزالة الخلفية")
     if not has_models:
-        _download_models(target / "models")
+        if from_unzipped:
+            # the installed copy downloads, so the unzipped folder can be deleted right away
+            _spawn([str(p) for p in installed] + ["--download-models"])
+        else:
+            _download_models(target / "models")
     return 0
 
 
-def _download_models(models_dir: Path) -> None:
+def _arabic_reason(exc: BaseException) -> str:
+    """Short Arabic explanation for the errors a user can actually do something about."""
+    import errno
+    import http.client
+    import urllib.error
+
+    from bgremover import modelprep
+
+    if isinstance(exc, modelprep.NotEnoughSpace):
+        return str(exc)
+    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        return "المساحة غير كافية على القرص"
+    if isinstance(exc, PermissionError):
+        return "الملفات مستخدمة حاليًا. أغلق أي معالجة جارية وحاول مرة ثانية"
+    if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException)):
+        return "انقطع الاتصال بالإنترنت أو الخادم لا يستجيب"
+    if isinstance(exc, ValueError) and "checksum" in str(exc):
+        return "الملف الذي وصل تالف"
+    return str(exc)
+
+
+def _download_models(models_dir: Path) -> int:
     """One-time download of the models (fast one first, then BiRefNet, converted on the PC)."""
     from bgremover import modelprep  # imports onnx: only needed here
 
     notify.notify(notify.TITLE, "جارٍ تحميل النموذج (حوالي 1 جيجا)… قد يستغرق عدة دقائق")
     try:
         modelprep.ensure_models(models_dir)
+    except modelprep.DownloadBusy:
+        notify.notify(notify.TITLE, "تحميل النموذج شغّال بالفعل. انتظر إشعار الانتهاء")
+        return 0
     except Exception as exc:  # noqa: BLE001 - tell the user, the rest of the app still works
         log.exception("model download failed")
         notify.notify(
             notify.TITLE,
-            f"تعذّر تحميل النموذج: {exc}. تأكد من الإنترنت واضغط BgRemover مرة ثانية",
+            f"تعذّر تحميل النموذج: {_arabic_reason(exc)}. "
+            "يكمل التحميل من حيث توقف عند اختيار «أشخاص / منتجات» من القائمة",
         )
-        return
+        return 1
     log.info("model downloaded to %s", models_dir)
     notify.notify(notify.TITLE, "تم تحميل النموذج. كل المستويات جاهزة")
+    return 0
 
 
 def _shell(install: bool) -> int:
-    if launcher() is None:
+    if paths.launcher() is None:
         log.error("--install/--uninstall only work from the packaged app")
         return 2
     try:
         if install:
-            shellmenu.install(launcher())
+            shellmenu.install(paths.launcher())
             notify.notify(notify.TITLE, "تم تثبيت قائمة إزالة الخلفية")
         else:
             shellmenu.uninstall()
@@ -157,8 +222,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.install or args.uninstall:
         return _shell(args.install)
+    if args.download_models:
+        return _download_models(models_dir())
     if not args.paths:
-        if launcher() is not None:
+        if paths.launcher() is not None:
             return _self_install()  # the packaged app was double-clicked
         log.error("usage error: no files given")
         return 2
@@ -218,8 +285,12 @@ def main(argv: list[str] | None = None) -> int:
     if report.ran:
         notify.notify(*notify.summary(report))
     if any(reason.startswith("model file missing") for _, reason in report.failed):
-        notify.notify(
-            notify.TITLE,
-            "النموذج الكبير غير موجود بعد. اضغط مرتين على BgRemover في مجلد البرنامج لتحميله",
-        )
+        if paths.launcher() is not None:
+            _spawn([str(p) for p in paths.launcher()] + ["--download-models"])  # resumes if interrupted
+            notify.notify(
+                notify.TITLE,
+                "النموذج الكبير غير موجود بعد، بدأ تحميله الآن. انتظر إشعار الانتهاء ثم أعد المحاولة",
+            )
+        else:
+            notify.notify(notify.TITLE, "النموذج الكبير غير موجود. شغّل scripts/fetch_models.py")
     return 1 if report.failed else 0

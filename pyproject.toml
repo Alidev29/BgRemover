@@ -20,8 +20,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "qrcode>=7.4", "onnx>=1.16", "psutil>=6"]
-build = ["pyinstaller>=6.10", "onnx>=1.16"]
+test = ["pytest>=8", "qrcode>=7.4", "onnx>=1.16", "psutil>=6", "pefile>=2023.2.7"]
+build = ["pyinstaller>=6.10", "onnx>=1.16", "pefile>=2023.2.7"]
 
 [project.scripts]
 bgremover = "bgremover.cli:main"

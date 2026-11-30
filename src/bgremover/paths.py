@@ -49,7 +49,13 @@ def models_dir() -> Path:
     env = os.environ.get("BGREMOVER_MODELS")
     if env:
         return Path(env)
-    return package_root() / "models"
+    own = package_root() / "models"
+    if launcher() is not None and not any(own.glob("*.onnx")):
+        # e.g. images dropped on the unzipped BgRemover.cmd: the models live in the installed copy
+        installed = install_dir() / "models"
+        if installed.is_dir() and package_root().resolve() != install_dir().resolve():
+            return installed
+    return own
 
 
 def install_dir() -> Path:

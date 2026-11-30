@@ -21,6 +21,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # scripts/ (check_dlls)
 PYTHON_VERSION = "3.11.9"
 NUGET_URL = f"https://api.nuget.org/v3-flatcontainer/python/{PYTHON_VERSION}/python.{PYTHON_VERSION}.nupkg"
 
@@ -58,8 +59,21 @@ sys.exit(main())
 '''
 
 # Double-click: install. Drop images on it: process them at the default level.
-# `start ""` returns at once so no console window stays open.
-LAUNCHER_CMD = '@echo off\r\nstart "" "%~dp0python\\pythonw.exe" "%~dp0app\\run.py" %*\r\n'
+# `start ""` returns at once so no console window stays open. The guard catches running it
+# from inside the zip (Windows shows zip contents without extracting the other files).
+LAUNCHER_CMD = (
+    "@echo off\r\n"
+    'if not exist "%~dp0python\\pythonw.exe" (\r\n'
+    "  echo Please extract the zip first, then double-click BgRemover.cmd in the extracted folder.\r\n"
+    "  pause\r\n"
+    "  exit /b 1\r\n"
+    ")\r\n"
+    'start "" "%~dp0python\\pythonw.exe" "%~dp0app\\run.py" %*\r\n'
+)
+
+# A ._pth file next to python311.dll makes this Python ignore PYTHONHOME/PYTHONPATH and the
+# registry (another Python installed on the PC can't break it) and sets sys.path explicitly.
+PTH_FILE = "python311.zip\r\n.\r\nLib\r\nDLLs\r\n..\\app\r\nimport site\r\n"
 
 
 def fetch_python(dest: Path, cache: Path) -> None:
@@ -79,6 +93,40 @@ def fetch_python(dest: Path, cache: Path) -> None:
                 out.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(info) as src, open(out, "wb") as dst:
                     shutil.copyfileobj(src, dst)
+
+
+# The Visual C++ runtime DLLs onnxruntime imports (MSVCP140*.dll). Python only ships
+# vcruntime140*.dll, and many PCs don't have the VC++ redistributable installed, so the
+# package carries its own copies next to pythonw.exe (Microsoft allows app-local deployment).
+VC_RUNTIME = ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "concrt140.dll"]
+
+
+def add_vc_runtime(python_dir: Path, cache: Path) -> None:
+    wheels = cache / "msvc-runtime"
+    if not list(wheels.glob("*.whl")):
+        subprocess.run(
+            [
+                sys.executable, "-m", "pip", "download", "--quiet", "--disable-pip-version-check",
+                "--no-deps", "--platform", "win_amd64", "--python-version", "3.11",
+                "--only-binary=:all:", "-d", str(wheels), "msvc-runtime",
+            ],
+            check=True,
+        )
+    with zipfile.ZipFile(next(wheels.glob("*.whl"))) as z:
+        for info in z.infolist():
+            parts = Path(info.filename).parts
+            # take the copies from <name>.data/data/ (not the duplicates under Scripts/)
+            if len(parts) == 3 and parts[1] == "data" and parts[2].lower() in VC_RUNTIME:
+                with z.open(info) as src, open(python_dir / parts[2].lower(), "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+
+
+def check_dlls(pkg: Path) -> None:
+    from check_dlls import missing_imports
+
+    missing = missing_imports(pkg)
+    if missing:
+        raise SystemExit(f"DLLs missing from the package (would fail on a clean PC): {sorted(missing)}")
 
 
 def install_app(app: Path) -> None:
@@ -102,10 +150,13 @@ def build(out: Path) -> Path:
         shutil.rmtree(pkg)
     pkg.mkdir(parents=True)
     fetch_python(pkg / "python", out)
+    add_vc_runtime(pkg / "python", out)
     install_app(pkg / "app")
     (pkg / "models").mkdir()
     (pkg / "BgRemover.cmd").write_bytes(LAUNCHER_CMD.encode("ascii"))
+    (pkg / "python" / "python311._pth").write_bytes(PTH_FILE.encode("ascii"))
     shutil.copy2(ROOT / "packaging" / "README-ar.txt", pkg / "README-ar.txt")
+    check_dlls(pkg)
     return pkg
 
 

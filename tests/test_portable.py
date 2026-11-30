@@ -62,7 +62,20 @@ def test_portable_double_click_installs_copy(portable, tmp_path, monkeypatch):
     from bgremover import modelprep
 
     monkeypatch.setattr(modelprep, "ensure_models", lambda models_dir: [])  # no network in tests
+    spawned = []
+    monkeypatch.setattr(cli, "_spawn", lambda cmd: spawned.append(cmd))
     assert cli.main([]) == 0
     assert (target / "models" / "m.onnx").read_bytes() == b"model"
-    assert calls == [[target / "python" / "pythonw.exe", target / "app" / "run.py"]]
+    launcher = [target / "python" / "pythonw.exe", target / "app" / "run.py"]
+    assert calls == [launcher]
+    assert spawned == [[str(p) for p in launcher] + ["--download-models"]]
     assert any(m.startswith("تم التثبيت") for m in toasts)
+
+
+def test_unzipped_copy_uses_the_installed_models(portable, tmp_path, monkeypatch):
+    # e.g. images dropped on the unzipped BgRemover.cmd after installing
+    (portable / "models" / "m.onnx").unlink()
+    target = tmp_path / "installed"
+    (target / "models").mkdir(parents=True)
+    monkeypatch.setenv("BGREMOVER_INSTALL_DIR", str(target))
+    assert paths.models_dir() == target / "models"

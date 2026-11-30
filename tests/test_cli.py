@@ -86,5 +86,9 @@ def test_missing_big_model_tells_user_how_to_get_it(env, monkeypatch):
         return get
 
     monkeypatch.setattr(cli, "default_factory", no_model)
+    monkeypatch.setattr(cli.paths, "launcher", lambda: [cli.Path("C:/P/BgRemover.exe")])
+    spawned = []
+    monkeypatch.setattr(cli, "_spawn", lambda cmd: spawned.append(cmd))
     assert cli.main(["--mode", "accurate", str(_img(tmp / "a.png"))]) == 1
-    assert any("النموذج" in m and "BgRemover" in m for _, m in toasts)
+    assert spawned == [[str(cli.Path("C:/P/BgRemover.exe")), "--download-models"]]  # starts the download
+    assert any("بدأ تحميله" in m for _, m in toasts)

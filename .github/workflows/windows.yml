@@ -78,8 +78,9 @@ jobs:
 
       - name: Build the program zip (no models inside)
         run: |
-          python -m pip install numpy pillow opencv-python-headless
+          python -m pip install numpy pillow opencv-python-headless pefile
           python scripts/build_portable.py --out dist-portable
+          python scripts/check_dlls.py dist-portable\BgRemover
           Get-ChildItem dist-portable -Filter *.zip | ForEach-Object { "{0}  {1:N0} MiB" -f $_.Name, ($_.Length / 1MB) }
 
       - name: Do what the user does (unzip, double-click; models download on first install)
@@ -110,6 +111,9 @@ jobs:
         shell: pwsh
         env:
           PYTHONIOENCODING: utf-8  # the CI console can't print Arabic file names otherwise
+          # leftovers of another Python must not break ours (python311._pth isolates it)
+          PYTHONHOME: C:\no-such-python
+          PYTHONPATH: C:\no-such-path
         run: |
           New-Item -ItemType Directory -Force smoke | Out-Null
           python -c "import numpy as np, cv2; from PIL import Image; h,w=3000,4000; img=np.zeros((h,w,3),np.uint8); img[:]=np.linspace(60,200,w,dtype=np.uint8)[None,:,None]; cv2.ellipse(img,(w//2,h//2+300),(900,1200),0,0,360,(40,60,150),-1); cv2.circle(img,(w//2,h//2-900),420,(225,225,230),-1); Image.fromarray(img).save('smoke/صورة.jpg', quality=92); a=np.full((300,400,3),255,np.uint8); cv2.putText(a,'LOGO',(40,200),cv2.FONT_HERSHEY_SIMPLEX,4,(20,40,160),12,cv2.LINE_AA); Image.fromarray(a).save('smoke/شعار.png')"
