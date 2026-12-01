@@ -3,14 +3,17 @@
 اضغط بالزر الأيمن على أي صورة ← **إزالة الخلفية** ← تظهر بجانبها نسخة PNG بخلفية شفافة، **بنفس دقة الصورة الأصلية**.
 بدون موقع، بدون اشتراك، وبدون رفع صورك لأي مكان: كل المعالجة على جهازك.
 
-[English summary below](#english)
+**[⬇ تحميل BgRemover.zip](https://github.com/Alidev29/BgRemover/releases/latest/download/BgRemover-portable.zip)**
+(ويندوز 10 / 11، 64-بت · حوالي 113 ميجا · النماذج تتحمّل مرة وحدة عند التثبيت، حوالي 1.1 جيجا)
+
+[English summary below](#english) · **[⬇ Download BgRemover.zip](https://github.com/Alidev29/BgRemover/releases/latest/download/BgRemover-portable.zip)**
 
 ---
 
 ## التحميل
 
-1. افتح صفحة **[الإصدارات (Releases)](../../releases/latest)**.
-2. حمّل الملف **`BgRemover-portable.zip`** (حوالي 105 ميجا).
+اضغط **[⬇ تحميل BgRemover.zip](https://github.com/Alidev29/BgRemover/releases/latest/download/BgRemover-portable.zip)**
+فيتحمّل الملف مباشرة (دائمًا آخر إصدار). أو من صفحة **[الإصدارات (Releases)](../../releases/latest)**.
 
 > ⚠️ لا تحمّل "Source code"، فهذا كود البرنامج وليس البرنامج الجاهز.
 
@@ -99,7 +102,7 @@
 **BgRemover** adds a *Remove background* submenu to the Windows Explorer right-click menu. It writes a
 full-resolution transparent `<name>_nobg.png` next to the image. Processing is fully local: images are never uploaded.
 
-- **Download:** `BgRemover-portable.zip` from [Releases](../../releases/latest) (not "Source code").
+- **Download:** **[⬇ Download BgRemover.zip](https://github.com/Alidev29/BgRemover/releases/latest/download/BgRemover-portable.zip)** (Windows 10 / 11, 64-bit · about 113 MB; the models, about 1.1 GB, download once during install).
 - **Install:** unzip, double-click `BgRemover.cmd`. A console window shows the install and the one-time model
   download (~1.1 GB) with progress, retries and clear errors. Updating works the same way, over the old version.
 - **Levels:**
